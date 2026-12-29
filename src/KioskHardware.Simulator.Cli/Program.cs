@@ -26,6 +26,8 @@ namespace KioskHardware.Simulator.Cli
                 {
                     case "fuzz":
                         return await RunFuzzAsync(args).ConfigureAwait(false);
+                    case "chaos":
+                        return await RunChaosAsync(args).ConfigureAwait(false);
                     case "replay":
                         return await RunReplayAsync(args).ConfigureAwait(false);
                     case "scenarios":
@@ -207,6 +209,161 @@ namespace KioskHardware.Simulator.Cli
                     $"{p.TotalFaults:N0}",
                     $"{p.TotalInvariants:N0}",
                     p.FailedSeedsCount > 0 ? $"[red]{p.FailedSeedsCount}[/]" : "0",
+                    $"{p.WorkingSetMb:F1}");
+        }
+
+        private static async Task<int> RunChaosAsync(string[] args)
+        {
+            var isForever = HasFlag(args, "--forever");
+            var rounds = isForever ? 0L : GetLongOption(args, "--rounds", 50L);
+            if (rounds < 0)
+                throw new ArgumentException("Rounds must be >= 0 (0 = forever).");
+
+            var roundMs = GetIntOption(args, "--round-ms", 300);
+            var watchdogMs = GetIntOption(args, "--watchdog-ms", 10000);
+            var startSeed = GetLongOption(args, "--start-seed", 1L);
+            var profileName = GetStringOption(args, "--profile", "harsh");
+            var profile = FaultProfile.FromName(profileName);
+            var outDir = GetOptionalStringOption(args, "--out");
+            var stopOnFail = HasFlag(args, "--stop-on-fail");
+            var durationText = GetOptionalStringOption(args, "--duration");
+            TimeSpan? maxDuration = !string.IsNullOrWhiteSpace(durationText)
+                ? SoakDurationParser.Parse(durationText!)
+                : null;
+
+            var engine = new ChaosSoakEngine(new ChaosSoakOptions
+            {
+                StartSeed = startSeed,
+                TotalRounds = rounds,
+                RoundDurationMs = roundMs,
+                WatchdogTimeoutMs = watchdogMs,
+                Profile = profile,
+                MaxDuration = maxDuration,
+                StopOnFirstFailure = stopOnFail,
+                OutputDirectory = outDir
+            });
+
+            var isInteractive = Environment.UserInteractive && !Console.IsOutputRedirected;
+            var console = TuiDashboard.CreateConsole(isInteractive);
+
+            using var cts = new CancellationTokenSource();
+            ConsoleCancelEventHandler cancelHandler = (_, e) =>
+            {
+                e.Cancel = true;
+                try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            };
+            Console.CancelKeyPress += cancelHandler;
+
+            ChaosSoakProgress finalProgress;
+            try
+            {
+                if (isInteractive)
+                {
+                    var runTask = Task.Run(() => engine.RunAsync(cts.Token));
+                    await console.Live(BuildChaosLiveTable(engine.CaptureProgress()))
+                        .AutoClear(true)
+                        .StartAsync(async ctx =>
+                        {
+                            while (!runTask.IsCompleted)
+                            {
+                                ctx.UpdateTarget(BuildChaosLiveTable(engine.CaptureProgress()));
+                                ctx.Refresh();
+                                await Task.WhenAny(runTask, Task.Delay(500)).ConfigureAwait(false);
+                            }
+                        }).ConfigureAwait(false);
+
+                    finalProgress = await runTask.ConfigureAwait(false);
+                }
+                else
+                {
+                    finalProgress = await engine.RunAsync(cts.Token).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                Console.CancelKeyPress -= cancelHandler;
+            }
+
+            var statusLabel = finalProgress.FailedRounds == 0 ? "PASS" : "FAIL";
+            var statusColor = finalProgress.FailedRounds == 0 ? "green" : "red";
+            var targetLabel = finalProgress.TargetRounds == 0
+                ? "forever"
+                : finalProgress.TargetRounds.ToString("N0");
+
+            var summaryTable = new Table()
+                .Border(TableBorder.Rounded)
+                .Title($"[bold {statusColor}]CONCURRENT CHAOS {statusLabel} ({Markup.Escape(finalProgress.ProfileName)})[/]")
+                .AddColumn("Metric")
+                .AddColumn("Value");
+
+            summaryTable.AddRow("Rounds Completed", $"{finalProgress.CompletedRounds:N0} / {targetLabel} (start={finalProgress.StartSeed:N0}, last={finalProgress.LastSeed:N0})");
+            summaryTable.AddRow("Round Duration", $"{finalProgress.RoundDurationMs} ms");
+            summaryTable.AddRow("Watchdog Timeout", $"{finalProgress.WatchdogTimeoutMs} ms");
+            summaryTable.AddRow("Total Operations", finalProgress.TotalOps.ToString("N0"));
+            summaryTable.AddRow("Speed (rounds/s)", finalProgress.RoundsPerSec.ToString("F2"));
+            summaryTable.AddRow("Wire Interleavings", finalProgress.WireInterleavings.ToString("N0"));
+            summaryTable.AddRow("Deadlocks", finalProgress.Deadlocks.ToString("N0"));
+            summaryTable.AddRow("Invariant Failures", finalProgress.InvariantFailures.ToString("N0"));
+            summaryTable.AddRow("Unexpected Exceptions", finalProgress.UnexpectedExceptions.ToString("N0"));
+            summaryTable.AddRow("Failed Rounds", finalProgress.FailedRounds.ToString("N0"));
+            summaryTable.AddRow("RAM (Working Set)", $"{finalProgress.WorkingSetMb:F1} MB");
+            summaryTable.AddRow("Elapsed", $"{finalProgress.ElapsedMs:F0} ms");
+            if (!string.IsNullOrEmpty(finalProgress.CheckpointPath))
+            {
+                summaryTable.AddRow("Checkpoint", Markup.Escape(finalProgress.CheckpointPath));
+            }
+
+            console.Write(summaryTable);
+
+            if (finalProgress.RecentFailures.Count > 0)
+            {
+                var failTable = new Table()
+                    .Border(TableBorder.Rounded)
+                    .Title("Recent Chaos Failures")
+                    .AddColumn("Round")
+                    .AddColumn("Seed")
+                    .AddColumn("Type")
+                    .AddColumn("Invariant")
+                    .AddColumn("Message");
+
+                foreach (var f in finalProgress.RecentFailures)
+                {
+                    failTable.AddRow(
+                        f.Round.ToString(),
+                        f.Seed.ToString(),
+                        f.FailureType.ToString(),
+                        Markup.Escape(f.InvariantName),
+                        Markup.Escape(f.Message));
+                }
+
+                console.Write(failTable);
+            }
+
+            return finalProgress.FailedRounds == 0 ? 0 : 1;
+        }
+
+        private static Table BuildChaosLiveTable(ChaosSoakProgress p)
+        {
+            var target = p.TargetRounds == 0 ? "forever" : p.TargetRounds.ToString("N0");
+            return new Table()
+                .Border(TableBorder.Rounded)
+                .Title($"[bold cyan]Concurrent Chaos Running ({Markup.Escape(p.ProfileName)}, {p.RoundDurationMs}ms/round) - Ctrl+C to stop[/]")
+                .AddColumn("Rounds")
+                .AddColumn("rounds/s")
+                .AddColumn("Ops")
+                .AddColumn("Interleavings")
+                .AddColumn("Deadlocks")
+                .AddColumn("Inv Fails")
+                .AddColumn("Excs")
+                .AddColumn("RAM MB")
+                .AddRow(
+                    $"{p.CompletedRounds:N0} / {target}",
+                    $"{p.RoundsPerSec:F2}",
+                    $"{p.TotalOps:N0}",
+                    p.WireInterleavings > 0 ? $"[red]{p.WireInterleavings}[/]" : "0",
+                    p.Deadlocks > 0 ? $"[red]{p.Deadlocks}[/]" : "0",
+                    p.InvariantFailures > 0 ? $"[red]{p.InvariantFailures}[/]" : "0",
+                    p.UnexpectedExceptions > 0 ? $"[red]{p.UnexpectedExceptions}[/]" : "0",
                     $"{p.WorkingSetMb:F1}");
         }
 
@@ -468,6 +625,7 @@ namespace KioskHardware.Simulator.Cli
         {
             Console.WriteLine("Usage:");
             Console.WriteLine("  fuzz [--seeds N | --forever] [--steps 35] [--profile harsh|flaky|clean] [--start-seed 1] [--parallel N] [--duration 30s|10m|8h] [--out dir] [--stop-on-fail]");
+            Console.WriteLine("  chaos [--rounds 50 | --forever] [--round-ms 300] [--watchdog-ms 10000] [--duration 5m] [--profile harsh|flaky|clean] [--start-seed 1] [--out dir] [--stop-on-fail]");
             Console.WriteLine("  replay --seed <N> [--steps 35] [--profile harsh|flaky|clean]");
             Console.WriteLine("  scenarios");
             Console.WriteLine("  tui [--seed 42] [--profile flaky|harsh|clean]");

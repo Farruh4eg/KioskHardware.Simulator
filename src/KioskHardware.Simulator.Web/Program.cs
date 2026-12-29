@@ -131,6 +131,31 @@ namespace KioskHardware.Simulator.Web
 
             app.MapGet("/api/fuzz/status", (KioskDashboardHost host) => Results.Ok(host.GetSoakFuzzStatus()));
 
+            app.MapPost("/api/chaos/start", (ChaosStartRequest? request, KioskDashboardHost host) =>
+            {
+                try
+                {
+                    if (!host.TryStartChaos(request ?? new ChaosStartRequest(), out var progress, out var conflict))
+                    {
+                        return Results.Conflict(new { error = conflict, progress });
+                    }
+
+                    return Results.Ok(progress);
+                }
+                catch (ArgumentException ex)
+                {
+                    return Results.BadRequest(new { error = ex.Message });
+                }
+            });
+
+            app.MapPost("/api/chaos/stop", async (KioskDashboardHost host) =>
+            {
+                var progress = await host.StopChaosAsync().ConfigureAwait(false);
+                return Results.Ok(progress);
+            });
+
+            app.MapGet("/api/chaos/status", (KioskDashboardHost host) => Results.Ok(host.GetChaosStatus()));
+
             app.MapPost("/api/scenarios/{id}", async (string id, KioskDashboardHost host, CancellationToken ct) =>
             {
                 try

@@ -6,6 +6,7 @@ namespace KioskHardware.Simulator.Faults
 {
     public sealed class DeterministicFaultInjector
     {
+        private readonly object _sync = new object();
         private readonly Random _random;
         private readonly Dictionary<string, int> _faultCounts = new Dictionary<string, int>(StringComparer.Ordinal);
         private readonly Dictionary<string, double?[]> _deviceOverrides = new Dictionary<string, double?[]>(StringComparer.OrdinalIgnoreCase);
@@ -14,6 +15,7 @@ namespace KioskHardware.Simulator.Faults
         public int Seed { get; }
         public FaultProfile Profile { get; }
         public bool FaultsEnabled { get; set; } = true;
+        public bool ThreadSafe { get; set; }
         public int TotalFaultsInjected { get; private set; }
         public IReadOnlyDictionary<string, int> FaultCountsByKind => _faultCounts;
         public Action<string>? OnFaultInjected { get; set; }
@@ -27,12 +29,46 @@ namespace KioskHardware.Simulator.Faults
         }
 
         public int NextInt(int minInclusive, int maxExclusive)
-            => _random.Next(minInclusive, maxExclusive);
+        {
+            if (ThreadSafe)
+            {
+                lock (_sync)
+                {
+                    return _random.Next(minInclusive, maxExclusive);
+                }
+            }
+
+            return _random.Next(minInclusive, maxExclusive);
+        }
 
         public double NextDouble()
-            => _random.NextDouble();
+        {
+            if (ThreadSafe)
+            {
+                lock (_sync)
+                {
+                    return _random.NextDouble();
+                }
+            }
+
+            return _random.NextDouble();
+        }
 
         public void SetFaultRate(string targetDeviceOrAll, FaultKind kind, double rate)
+        {
+            if (ThreadSafe)
+            {
+                lock (_sync)
+                {
+                    SetFaultRateCore(targetDeviceOrAll, kind, rate);
+                }
+                return;
+            }
+
+            SetFaultRateCore(targetDeviceOrAll, kind, rate);
+        }
+
+        private void SetFaultRateCore(string targetDeviceOrAll, FaultKind kind, double rate)
         {
             var clamped = Math.Clamp(rate, 0.0, 1.0);
             FaultsEnabled = true;
@@ -60,6 +96,20 @@ namespace KioskHardware.Simulator.Faults
 
         public void ClearAllFaultRates()
         {
+            if (ThreadSafe)
+            {
+                lock (_sync)
+                {
+                    ClearAllFaultRatesCore();
+                }
+                return;
+            }
+
+            ClearAllFaultRatesCore();
+        }
+
+        private void ClearAllFaultRatesCore()
+        {
             Profile.Name = "Clean";
             Profile.AckDropBeforeExecuteRate = 0.0;
             Profile.AckDropAfterExecuteRate = 0.0;
@@ -75,17 +125,35 @@ namespace KioskHardware.Simulator.Faults
 
         public bool Roll(double rate, string device, FaultKind kind, string? detail = null)
         {
-            var effectiveRate = TryGetDeviceOverride(device, kind, out var overrideRate) ? overrideRate : rate;
-            if (!FaultsEnabled || effectiveRate <= 0.0)
-                return false;
+            bool triggered;
+            if (ThreadSafe)
+            {
+                lock (_sync)
+                {
+                    triggered = RollCore(rate, device, kind);
+                }
+            }
+            else
+            {
+                triggered = RollCore(rate, device, kind);
+            }
 
-            if (effectiveRate >= 1.0 || _random.NextDouble() < effectiveRate)
+            if (triggered)
             {
                 RecordFault(device, kind, detail);
                 return true;
             }
 
             return false;
+        }
+
+        private bool RollCore(double rate, string device, FaultKind kind)
+        {
+            var effectiveRate = TryGetDeviceOverride(device, kind, out var overrideRate) ? overrideRate : rate;
+            if (!FaultsEnabled || effectiveRate <= 0.0)
+                return false;
+
+            return effectiveRate >= 1.0 || _random.NextDouble() < effectiveRate;
         }
 
         private bool TryGetDeviceOverride(string device, FaultKind kind, out double rate)
@@ -153,10 +221,24 @@ namespace KioskHardware.Simulator.Faults
 
         public bool Roll(double rate, string device, string faultKind)
         {
-            if (!FaultsEnabled || rate <= 0.0)
-                return false;
+            bool triggered;
+            if (ThreadSafe)
+            {
+                lock (_sync)
+                {
+                    if (!FaultsEnabled || rate <= 0.0)
+                        return false;
+                    triggered = rate >= 1.0 || _random.NextDouble() < rate;
+                }
+            }
+            else
+            {
+                if (!FaultsEnabled || rate <= 0.0)
+                    return false;
+                triggered = rate >= 1.0 || _random.NextDouble() < rate;
+            }
 
-            if (rate >= 1.0 || _random.NextDouble() < rate)
+            if (triggered)
             {
                 RecordFault(device, MapLegacyFaultKind(faultKind), faultKind);
                 return true;
@@ -167,11 +249,25 @@ namespace KioskHardware.Simulator.Faults
 
         public void RecordFault(string device, FaultKind kind, string? detail = null)
         {
-            TotalFaultsInjected++;
-            _kindCounts[(int)kind]++;
             var label = detail ?? kind.ToString();
             var key = $"{device}:{label}";
-            _faultCounts[key] = _faultCounts.TryGetValue(key, out var count) ? count + 1 : 1;
+
+            if (ThreadSafe)
+            {
+                lock (_sync)
+                {
+                    TotalFaultsInjected++;
+                    _kindCounts[(int)kind]++;
+                    _faultCounts[key] = _faultCounts.TryGetValue(key, out var count) ? count + 1 : 1;
+                }
+            }
+            else
+            {
+                TotalFaultsInjected++;
+                _kindCounts[(int)kind]++;
+                _faultCounts[key] = _faultCounts.TryGetValue(key, out var count) ? count + 1 : 1;
+            }
+
             OnFaultInjected?.Invoke($"FAULT {key}");
 
             var tap = WireTap;
@@ -185,7 +281,17 @@ namespace KioskHardware.Simulator.Faults
             => RecordFault(device, MapLegacyFaultKind(faultKind), faultKind);
 
         public FaultBreakdown CaptureBreakdown()
-            => FaultBreakdown.FromArray(_kindCounts);
+        {
+            if (ThreadSafe)
+            {
+                lock (_sync)
+                {
+                    return FaultBreakdown.FromArray(_kindCounts);
+                }
+            }
+
+            return FaultBreakdown.FromArray(_kindCounts);
+        }
 
         private static FaultKind MapLegacyFaultKind(string faultKind)
         {
@@ -205,6 +311,19 @@ namespace KioskHardware.Simulator.Faults
         }
 
         public byte[] GenerateNoise(int maxBytes, params byte[] excludedBytes)
+        {
+            if (ThreadSafe)
+            {
+                lock (_sync)
+                {
+                    return GenerateNoiseCore(maxBytes, excludedBytes);
+                }
+            }
+
+            return GenerateNoiseCore(maxBytes, excludedBytes);
+        }
+
+        private byte[] GenerateNoiseCore(int maxBytes, params byte[] excludedBytes)
         {
             var length = _random.Next(1, Math.Max(2, maxBytes + 1));
             var noise = new byte[length];
@@ -227,6 +346,19 @@ namespace KioskHardware.Simulator.Faults
 
         public byte[] CorruptByteAt(byte[] data, int index)
         {
+            if (ThreadSafe)
+            {
+                lock (_sync)
+                {
+                    return CorruptByteAtCore(data, index);
+                }
+            }
+
+            return CorruptByteAtCore(data, index);
+        }
+
+        private byte[] CorruptByteAtCore(byte[] data, int index)
+        {
             var copy = (byte[])data.Clone();
             if (copy.Length == 0)
                 return copy;
@@ -238,6 +370,19 @@ namespace KioskHardware.Simulator.Faults
         }
 
         public byte[][] SplitIntoChunks(byte[] data)
+        {
+            if (ThreadSafe)
+            {
+                lock (_sync)
+                {
+                    return SplitIntoChunksCore(data);
+                }
+            }
+
+            return SplitIntoChunksCore(data);
+        }
+
+        private byte[][] SplitIntoChunksCore(byte[] data)
         {
             if (data.Length <= 1)
                 return new[] { data };

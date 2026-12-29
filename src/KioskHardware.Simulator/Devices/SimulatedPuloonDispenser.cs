@@ -109,6 +109,14 @@ namespace KioskHardware.Simulator.Devices
             }
         }
 
+        public void ClearPendingDisconnect()
+        {
+            lock (_sync)
+            {
+                _disconnectOnNextRead = false;
+            }
+        }
+
         public void TamperCassetteNotesForNegativeTest(int upperDelta, int lowerDelta)
         {
             lock (_sync)

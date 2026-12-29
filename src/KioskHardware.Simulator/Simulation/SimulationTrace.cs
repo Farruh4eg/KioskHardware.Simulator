@@ -9,15 +9,73 @@ namespace KioskHardware.Simulator.Simulation
 {
     public sealed class SimulationTrace
     {
+        private readonly object _sync = new object();
         private readonly List<string> _entries = new List<string>();
         public IReadOnlyList<string> Entries => _entries;
+        public bool ThreadSafe { get; set; }
 
         public void Add(int step, string message)
         {
-            _entries.Add($"[{step:D3}] {message}");
+            var line = $"[{step:D3}] {message}";
+            if (ThreadSafe)
+            {
+                lock (_sync)
+                {
+                    _entries.Add(line);
+                }
+                return;
+            }
+
+            _entries.Add(line);
+        }
+
+        public string[] CaptureRecent(int maxCount)
+        {
+            if (maxCount <= 0)
+                return Array.Empty<string>();
+
+            if (ThreadSafe)
+            {
+                lock (_sync)
+                {
+                    return CaptureRecentCore(maxCount);
+                }
+            }
+
+            return CaptureRecentCore(maxCount);
+        }
+
+        private string[] CaptureRecentCore(int maxCount)
+        {
+            var traceCount = _entries.Count;
+            var takeTrace = Math.Min(maxCount, traceCount);
+            if (takeTrace <= 0)
+                return Array.Empty<string>();
+
+            var recent = new string[takeTrace];
+            var start = traceCount - takeTrace;
+            for (var i = 0; i < takeTrace; i++)
+            {
+                recent[i] = _entries[start + i];
+            }
+
+            return recent;
         }
 
         public string ComputeDigest()
+        {
+            if (ThreadSafe)
+            {
+                lock (_sync)
+                {
+                    return ComputeDigestCore();
+                }
+            }
+
+            return ComputeDigestCore();
+        }
+
+        private string ComputeDigestCore()
         {
             var sb = new StringBuilder();
             foreach (var entry in _entries)
@@ -31,6 +89,19 @@ namespace KioskHardware.Simulator.Simulation
         }
 
         public string Format()
+        {
+            if (ThreadSafe)
+            {
+                lock (_sync)
+                {
+                    return FormatCore();
+                }
+            }
+
+            return FormatCore();
+        }
+
+        private string FormatCore()
         {
             var sb = new StringBuilder();
             foreach (var entry in _entries)

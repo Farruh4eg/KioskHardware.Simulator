@@ -28,5 +28,6 @@ packages/
 # Logs and OS files
 *.log
 fuzz-runs/
+chaos-runs/
 .DS_Store
 Thumbs.db

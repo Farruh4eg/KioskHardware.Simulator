@@ -132,6 +132,14 @@ namespace KioskHardware.Simulator.Devices
             WireTap?.RecordFault(DeviceTag, "POWER_CYCLE");
         }
 
+        public void ClearPendingDisconnect()
+        {
+            lock (_sync)
+            {
+                _disconnectOnNextRead = false;
+            }
+        }
+
         public Task OpenAsync(SerialPortSettings settings, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();

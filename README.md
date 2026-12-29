@@ -34,6 +34,9 @@ dotnet run --project src/KioskHardware.Simulator.Cli --no-build -- scenarios
 dotnet run --project src/KioskHardware.Simulator.Cli --no-build -- fuzz --seeds 5000 --steps 35 --profile harsh --parallel 4 --out ./fuzz-runs/smoke
 dotnet run --project src/KioskHardware.Simulator.Cli --no-build -- fuzz --forever --profile harsh --out ./fuzz-runs/overnight
 dotnet run --project src/KioskHardware.Simulator.Cli --no-build -- fuzz --seeds 0 --duration 8h --profile harsh --out ./fuzz-runs/8h
+dotnet run --project src/KioskHardware.Simulator.Cli --no-build -- chaos --rounds 50 --round-ms 300 --profile harsh --out ./chaos-runs/run
+dotnet run --project src/KioskHardware.Simulator.Cli --no-build -- chaos --forever --round-ms 300 --profile harsh --out ./chaos-runs/overnight
+dotnet run --project src/KioskHardware.Simulator.Cli --no-build -- chaos --rounds 0 --duration 5m --profile harsh --out ./chaos-runs/5m
 dotnet run --project src/KioskHardware.Simulator.Cli --no-build -- replay --seed 42 --steps 35 --profile harsh
 dotnet run --project src/KioskHardware.Simulator.Cli --no-build -- tui --seed 42 --profile flaky
 dotnet run --project src/KioskHardware.Simulator.Cli --no-build -- script --all
@@ -41,6 +44,10 @@ dotnet run --project src/KioskHardware.Simulator.Cli --no-build -- script scenar
 ```
 
 Soak fuzz flags: `--seeds <N>` (`0` = forever, no 2000 limit), `--forever`, `--duration <30s|10m|8h>`, `--parallel <N>`, `--out <dir>` (writes atomic `progress.json`, `failures.log`, and `fail_seed_<seed>.txt`), `--stop-on-fail`. Press `Ctrl+C` for graceful shutdown with summary output.
+
+`fuzz` vs `chaos`:
+- `fuzz` (`SoakFuzzEngine`) is sequential per seed, 100% deterministic, zero wire delay, and maximizes protocol/fault throughput (~600K ops/s) with exact seed replay.
+- `chaos` (`ChaosSoakEngine`) runs 6 real concurrent `Task.Run` workers on one `SimulatedKiosk` with `1..4 ms` wire delay, mid-read `CancellationToken` aborts, physical USB disconnects, `PowerCycle`, a deadlock watchdog, quiet drain verification of all 6 invariants, and `fail_chaos_round_<N>_seed_<S>.txt` dumps including the last 200 wire frames (`--rounds`, `--round-ms`, `--watchdog-ms`, `--duration`, `--forever`, `--profile`, `--start-seed`, `--out`, `--stop-on-fail`).
 
 Interactive keys in `tui`: `Space` (random step), `1` (dual cashout), `2` (cash-in), `3` (coin), `4` (modem USSD), `5` (print receipt), `R` (reset cashout lock), `S` (next seed), `Q` (quit).
 
@@ -74,7 +81,7 @@ Open `http://127.0.0.1:5055` (override with `--urls http://127.0.0.1:5060`). Fea
 - Built-in `.kiosk` DSL Scenario Script editor and step-by-step runner (`GET /api/scripts`, `POST /api/script/run`).
 - Live Wire Inspector (`TX` / `RX` / `FAULT` hex frames with `ACK`/`NAK` highlighting and device filter).
 
-API endpoints: `GET /api/state`, `POST /api/reset`, `POST /api/step`, `POST /api/action/{name}`, `POST /api/fuzz`, `POST /api/fuzz/start`, `POST /api/fuzz/stop`, `GET /api/fuzz/status`, `POST /api/scenarios/{id}`, `GET /api/scripts`, `POST /api/script/run`, `GET /api/events` (SSE).
+API endpoints: `GET /api/state`, `POST /api/reset`, `POST /api/step`, `POST /api/action/{name}`, `POST /api/fuzz`, `POST /api/fuzz/start`, `POST /api/fuzz/stop`, `GET /api/fuzz/status`, `POST /api/chaos/start`, `POST /api/chaos/stop`, `GET /api/chaos/status`, `POST /api/scenarios/{id}`, `GET /api/scripts`, `POST /api/script/run`, `GET /api/events` (SSE).
 
 ## Build and Test
 

@@ -54,6 +54,18 @@ namespace KioskHardware.Simulator.Web
         public bool StopOnFirstFailure { get; set; }
     }
 
+    public sealed class ChaosStartRequest
+    {
+        public long StartSeed { get; set; } = 1;
+        public long Rounds { get; set; } = 50; // 0 = forever
+        public int RoundMs { get; set; } = 300;
+        public int WatchdogMs { get; set; } = 10000;
+        public string Profile { get; set; } = "harsh";
+        public string? OutDir { get; set; }
+        public string? Duration { get; set; }
+        public bool StopOnFirstFailure { get; set; }
+    }
+
     public sealed class ActionResponse
     {
         public string Action { get; }
@@ -97,6 +109,7 @@ namespace KioskHardware.Simulator.Web
 
         private readonly SemaphoreSlim _lock = new SemaphoreSlim(1, 1);
         private readonly object _fuzzSync = new object();
+        private readonly object _chaosSync = new object();
         private readonly ConcurrentDictionary<Guid, Channel<string>> _subscribers = new ConcurrentDictionary<Guid, Channel<string>>();
         private SimulatedKiosk? _kiosk;
         private int _step;
@@ -105,6 +118,11 @@ namespace KioskHardware.Simulator.Web
         private CancellationTokenSource? _activeFuzzCts;
         private Task? _activeFuzzTask;
         private SoakFuzzProgress _lastFuzzProgress = SoakFuzzProgress.Idle();
+
+        private ChaosSoakEngine? _activeChaosEngine;
+        private CancellationTokenSource? _activeChaosCts;
+        private Task? _activeChaosTask;
+        private ChaosSoakProgress _lastChaosProgress = ChaosSoakProgress.Idle();
 
         public async Task<KioskSnapshot> GetStateAsync(CancellationToken cancellationToken = default)
         {
@@ -440,6 +458,140 @@ namespace KioskHardware.Simulator.Web
             }
         }
 
+        public bool TryStartChaos(
+            ChaosStartRequest request,
+            out ChaosSoakProgress progress,
+            out string? conflictError)
+        {
+            if (request == null)
+                throw new ArgumentNullException(nameof(request));
+
+            if (request.Rounds < 0)
+                throw new ArgumentException("Rounds must be >= 0 (0 = forever).", nameof(request));
+
+            var roundMs = Math.Max(20, request.RoundMs);
+            var watchdogMs = Math.Max(200, request.WatchdogMs);
+            var profile = FaultProfile.FromName(request.Profile);
+            TimeSpan? maxDuration = !string.IsNullOrWhiteSpace(request.Duration)
+                ? SoakDurationParser.Parse(request.Duration!)
+                : null;
+
+            lock (_chaosSync)
+            {
+                if (_activeChaosTask != null && !_activeChaosTask.IsCompleted)
+                {
+                    progress = _activeChaosEngine?.CaptureProgress() ?? _lastChaosProgress;
+                    conflictError = "A concurrent chaos job is already running.";
+                    return false;
+                }
+
+                var engine = new ChaosSoakEngine(new ChaosSoakOptions
+                {
+                    StartSeed = request.StartSeed,
+                    TotalRounds = request.Rounds,
+                    RoundDurationMs = roundMs,
+                    WatchdogTimeoutMs = watchdogMs,
+                    Profile = profile,
+                    MaxDuration = maxDuration,
+                    StopOnFirstFailure = request.StopOnFirstFailure,
+                    OutputDirectory = string.IsNullOrWhiteSpace(request.OutDir) ? null : request.OutDir!.Trim()
+                });
+
+                var cts = new CancellationTokenSource();
+                _activeChaosEngine = engine;
+                _activeChaosCts = cts;
+                _activeChaosTask = Task.Run(() => RunChaosBackgroundAsync(engine, cts));
+                progress = engine.CaptureProgress();
+                conflictError = null;
+                return true;
+            }
+        }
+
+        public async Task<ChaosSoakProgress> StopChaosAsync()
+        {
+            CancellationTokenSource? cts;
+            Task? task;
+            lock (_chaosSync)
+            {
+                cts = _activeChaosCts;
+                task = _activeChaosTask;
+            }
+
+            if (cts != null)
+            {
+                try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            }
+
+            if (task != null)
+            {
+                try
+                {
+                    await task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                }
+            }
+
+            return GetChaosStatus();
+        }
+
+        public ChaosSoakProgress GetChaosStatus()
+        {
+            lock (_chaosSync)
+            {
+                if (_activeChaosEngine != null && _activeChaosTask != null && !_activeChaosTask.IsCompleted)
+                {
+                    return _activeChaosEngine.CaptureProgress();
+                }
+
+                return _lastChaosProgress;
+            }
+        }
+
+        private async Task RunChaosBackgroundAsync(ChaosSoakEngine engine, CancellationTokenSource cts)
+        {
+            var runTask = engine.RunAsync(cts.Token);
+            try
+            {
+                while (!runTask.IsCompleted)
+                {
+                    BroadcastSse("chaos", engine.CaptureProgress());
+                    await Task.WhenAny(runTask, Task.Delay(500)).ConfigureAwait(false);
+                }
+
+                var final = await runTask.ConfigureAwait(false);
+                lock (_chaosSync)
+                {
+                    _lastChaosProgress = final;
+                }
+                BroadcastSse("chaos", final);
+            }
+            catch (Exception)
+            {
+                var final = engine.CaptureProgress();
+                lock (_chaosSync)
+                {
+                    _lastChaosProgress = final;
+                }
+                BroadcastSse("chaos", final);
+            }
+            finally
+            {
+                lock (_chaosSync)
+                {
+                    if (ReferenceEquals(_activeChaosCts, cts))
+                    {
+                        _activeChaosEngine = null;
+                        _activeChaosCts = null;
+                        _activeChaosTask = null;
+                    }
+                }
+
+                cts.Dispose();
+            }
+        }
+
         public async Task<IReadOnlyList<ScenarioDetailedResult>> RunScenarioAsync(string id, CancellationToken cancellationToken = default)
         {
             if (string.Equals(id, "all", StringComparison.OrdinalIgnoreCase))
@@ -660,6 +812,7 @@ namespace KioskHardware.Simulator.Web
         public async ValueTask DisposeAsync()
         {
             await StopSoakFuzzAsync().ConfigureAwait(false);
+            await StopChaosAsync().ConfigureAwait(false);
 
             foreach (var pair in _subscribers)
             {

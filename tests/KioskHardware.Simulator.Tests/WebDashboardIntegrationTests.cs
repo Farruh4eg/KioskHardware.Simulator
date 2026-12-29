@@ -28,6 +28,7 @@ namespace KioskHardware.Simulator.Tests
             Assert.Contains("Puloon LCDM-2000", html);
             Assert.Contains("Custom VKP80II", html);
             Assert.Contains("Wire Inspector", html);
+            Assert.Contains("Concurrent Chaos Runner", html);
 
             // GET /api/state
             var stateRes = await client.GetAsync("/api/state");
@@ -161,6 +162,37 @@ namespace KioskHardware.Simulator.Tests
             {
                 Assert.False(stopDoc.RootElement.GetProperty("isRunning").GetBoolean());
                 Assert.True(stopDoc.RootElement.GetProperty("completedSeeds").GetInt64() > 0);
+            }
+
+            // POST /api/chaos/start (forever) -> 409 Conflict -> GET /api/chaos/status -> POST /api/chaos/stop
+            var chaosStartBody = new StringContent(
+                "{\"startSeed\":1,\"rounds\":0,\"roundMs\":120,\"profile\":\"harsh\"}",
+                Encoding.UTF8,
+                "application/json");
+            var chaosStartRes = await client.PostAsync("/api/chaos/start", chaosStartBody);
+            Assert.Equal(HttpStatusCode.OK, chaosStartRes.StatusCode);
+
+            var chaosConflictBody = new StringContent(
+                "{\"startSeed\":1,\"rounds\":5,\"roundMs\":120,\"profile\":\"harsh\"}",
+                Encoding.UTF8,
+                "application/json");
+            var chaosConflictRes = await client.PostAsync("/api/chaos/start", chaosConflictBody);
+            Assert.Equal(HttpStatusCode.Conflict, chaosConflictRes.StatusCode);
+
+            await Task.Delay(80);
+            var chaosStatusRes = await client.GetAsync("/api/chaos/status");
+            Assert.Equal(HttpStatusCode.OK, chaosStatusRes.StatusCode);
+            using (var chaosStatusDoc = JsonDocument.Parse(await chaosStatusRes.Content.ReadAsStringAsync()))
+            {
+                Assert.True(chaosStatusDoc.RootElement.GetProperty("isRunning").GetBoolean());
+                Assert.Equal(0, chaosStatusDoc.RootElement.GetProperty("targetRounds").GetInt64());
+            }
+
+            var chaosStopRes = await client.PostAsync("/api/chaos/stop", null);
+            Assert.Equal(HttpStatusCode.OK, chaosStopRes.StatusCode);
+            using (var chaosStopDoc = JsonDocument.Parse(await chaosStopRes.Content.ReadAsStringAsync()))
+            {
+                Assert.False(chaosStopDoc.RootElement.GetProperty("isRunning").GetBoolean());
             }
 
             await app.StopAsync();

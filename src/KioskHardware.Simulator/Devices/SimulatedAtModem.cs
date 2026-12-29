@@ -92,6 +92,14 @@ namespace KioskHardware.Simulator.Devices
             WireTap?.RecordFault(DeviceTag, "PHYSICAL_USB_DISCONNECT");
         }
 
+        public void ClearPendingDisconnect()
+        {
+            lock (_sync)
+            {
+                _disconnectOnNextRead = false;
+            }
+        }
+
         public void PowerCycle()
         {
             CancellationTokenSource ctsToCancel;

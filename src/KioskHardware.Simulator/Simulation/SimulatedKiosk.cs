@@ -226,20 +226,27 @@ namespace KioskHardware.Simulator.Simulation
                 ? WireTap.GetRecent(maxWireFrames)
                 : Array.Empty<WireFrame>();
 
-            var traceCount = Trace.Entries.Count;
-            var takeTrace = Math.Min(maxTraceEntries, traceCount);
             string[] recentTrace;
-            if (takeTrace <= 0)
+            if (Trace.ThreadSafe)
             {
-                recentTrace = Array.Empty<string>();
+                recentTrace = Trace.CaptureRecent(maxTraceEntries);
             }
             else
             {
-                recentTrace = new string[takeTrace];
-                var start = traceCount - takeTrace;
-                for (var i = 0; i < takeTrace; i++)
+                var traceCount = Trace.Entries.Count;
+                var takeTrace = Math.Min(maxTraceEntries, traceCount);
+                if (takeTrace <= 0)
                 {
-                    recentTrace[i] = Trace.Entries[start + i];
+                    recentTrace = Array.Empty<string>();
+                }
+                else
+                {
+                    recentTrace = new string[takeTrace];
+                    var start = traceCount - takeTrace;
+                    for (var i = 0; i < takeTrace; i++)
+                    {
+                        recentTrace[i] = Trace.Entries[start + i];
+                    }
                 }
             }
 

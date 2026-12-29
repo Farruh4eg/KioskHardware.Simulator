@@ -765,6 +765,27 @@
         <div id="fuzzStats" class="status-banner">Start fuzz to run multi-threaded O(1)-RAM soak testing.</div>
         <div id="fuzzBreakdown" class="breakdown-grid"></div>
         <div id="fuzzFailures" class="scenario-list"></div>
+
+        <div class="card-head" style="margin-top:8px;">
+          <span class="card-title">Concurrent Chaos Runner</span>
+          <span id="chaosBadge" class="badge info">IDLE</span>
+        </div>
+        <div class="fuzz-controls">
+          <label>Rounds (0=forever) <input id="inChaosRounds" type="number" value="50" min="0" style="width:94px;"></label>
+          <label>Round ms <input id="inChaosRoundMs" type="number" value="300" min="20" max="60000" style="width:74px;"></label>
+          <select id="inChaosProfile">
+            <option value="harsh" selected>Harsh</option>
+            <option value="flaky">Flaky</option>
+            <option value="clean">Clean</option>
+          </select>
+          <label>Out Dir <input id="inChaosOutDir" type="text" placeholder="./chaos-runs/web" style="width:128px;font-family:var(--mono);"></label>
+          <button id="btnStartChaos" class="primary">Start Chaos</button>
+          <button id="btnStopChaos" class="danger">Stop</button>
+        </div>
+        <div class="bar"><div id="chaosProgressBar" class="bar-fill info"></div></div>
+        <div id="chaosStats" class="status-banner">6 real concurrent workers + mid-read cancel + USB disconnect + deadlock watchdog.</div>
+        <div id="chaosCounters" class="breakdown-grid"></div>
+        <div id="chaosFailures" class="scenario-list"></div>
       </div>
     </section>
 
@@ -1194,6 +1215,67 @@
         }
       }
 
+      function renderChaosProgress(p) {
+        if (!p) return;
+        const badge = byId("chaosBadge");
+        const bar = byId("chaosProgressBar");
+        const isForever = p.targetRounds === 0;
+        if (p.isRunning) {
+          badge.textContent = isForever ? "RUNNING FOREVER" : "RUNNING";
+          badge.className = "badge warn";
+          if (isForever) {
+            bar.style.width = "100%";
+            bar.className = "bar-fill warn";
+          } else {
+            const pct = Math.min(100, (p.completedRounds / Math.max(1, p.targetRounds)) * 100);
+            bar.style.width = pct.toFixed(1) + "%";
+            bar.className = "bar-fill info";
+          }
+        } else if (p.completedRounds === 0) {
+          badge.textContent = "IDLE";
+          badge.className = "badge info";
+          bar.style.width = "0%";
+        } else {
+          badge.textContent = p.failedRounds === 0 ? "PASS" : "FAIL";
+          badge.className = "badge " + (p.failedRounds === 0 ? "ok" : "err");
+          bar.style.width = "100%";
+          bar.className = "bar-fill " + (p.failedRounds === 0 ? "" : "err");
+        }
+
+        const targetLabel = isForever ? "forever" : String(p.targetRounds);
+        byId("chaosStats").textContent =
+          "profile=" + p.profileName +
+          " | rounds=" + p.completedRounds + "/" + targetLabel +
+          " | " + Number(p.roundsPerSec || 0).toFixed(2) + " rounds/s" +
+          " | fails=" + p.failedRounds +
+          " | " + Math.round(p.elapsedMs || 0) + "ms";
+
+        const counters = [
+          ["Ops", p.totalOps || 0],
+          ["Interleavings", p.wireInterleavings || 0],
+          ["Deadlocks", p.deadlocks || 0],
+          ["Invariant Fails", p.invariantFailures || 0],
+          ["Exceptions", p.unexpectedExceptions || 0],
+          ["RAM MB", Number(p.workingSetMb || 0).toFixed(1)]
+        ];
+        byId("chaosCounters").innerHTML = counters.map(([label, val]) => {
+          return '<div class="bd-row"><span>' + label + '</span><b>' + val + '</b></div>';
+        }).join("");
+
+        const failHost = byId("chaosFailures");
+        const fails = Array.isArray(p.recentFailures) ? p.recentFailures : [];
+        if (fails.length === 0) {
+          failHost.innerHTML = "";
+        } else {
+          failHost.innerHTML = fails.slice().reverse().slice(0, 12).map((f) => {
+            return '<div class="scenario-row">' +
+              '<div class="scenario-meta"><b>Round ' + f.round + ' (seed ' + f.seed + ') — ' + escapeHtml(String(f.failureType)) + ': ' + escapeHtml(f.invariantName) + '</b>' +
+              '<div class="scenario-summary">' + escapeHtml(f.message) + '</div></div>' +
+              '</div>';
+          }).join("");
+        }
+      }
+
       function connectSse() {
         const es = new EventSource("/api/events");
         es.onopen = () => {
@@ -1224,6 +1306,12 @@
         es.addEventListener("fuzz", (ev) => {
           try {
             renderFuzzProgress(JSON.parse(ev.data));
+          } catch (_) {
+          }
+        });
+        es.addEventListener("chaos", (ev) => {
+          try {
+            renderChaosProgress(JSON.parse(ev.data));
           } catch (_) {
           }
         });
@@ -1338,6 +1426,33 @@
         });
 
         apiJson("/api/fuzz/status", "GET").then(renderFuzzProgress).catch(() => {});
+
+        byId("btnStartChaos").addEventListener("click", async () => {
+          try {
+            const progress = await apiJson("/api/chaos/start", "POST", {
+              rounds: Number(byId("inChaosRounds").value),
+              roundMs: Number(byId("inChaosRoundMs").value) || 300,
+              profile: byId("inChaosProfile").value,
+              outDir: byId("inChaosOutDir").value.trim() || null
+            });
+            renderChaosProgress(progress);
+          } catch (e) {
+            byId("chaosBadge").textContent = "ERROR";
+            byId("chaosBadge").className = "badge err";
+            byId("chaosStats").textContent = e.message;
+          }
+        });
+
+        byId("btnStopChaos").addEventListener("click", async () => {
+          try {
+            const progress = await apiJson("/api/chaos/stop", "POST");
+            renderChaosProgress(progress);
+          } catch (e) {
+            byId("chaosStats").textContent = e.message;
+          }
+        });
+
+        apiJson("/api/chaos/status", "GET").then(renderChaosProgress).catch(() => {});
 
         byId("wireFilter").addEventListener("change", renderWire);
         byId("btnClearWire").addEventListener("click", () => {
