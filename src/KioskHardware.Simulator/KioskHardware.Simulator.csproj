@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\KioskHardware\src\KioskHardware.Abstractions\KioskHardware.Abstractions.csproj" />
+    <ProjectReference Include="..\..\..\KioskHardware\src\KioskHardware.Puloon\KioskHardware.Puloon.csproj" />
+    <ProjectReference Include="..\..\..\KioskHardware\src\KioskHardware.CashCode\KioskHardware.CashCode.csproj" />
+    <ProjectReference Include="..\..\..\KioskHardware\src\KioskHardware.CcTalk\KioskHardware.CcTalk.csproj" />
+    <ProjectReference Include="..\..\..\KioskHardware\src\KioskHardware.Modem\KioskHardware.Modem.csproj" />
+    <ProjectReference Include="..\..\..\KioskHardware\src\KioskHardware.EscPos\KioskHardware.EscPos.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\scenarios\*.kiosk" Link="scenarios\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

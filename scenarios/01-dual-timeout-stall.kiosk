@@ -1,0 +1,35 @@
+# Scenario 1: Dual-cassette timeout + dispenser stall with working Cash-In
+setup seed=1001 profile=clean upper=50 lower=50 paper=80
+
+# Warm-up dispenses succeed cleanly
+dispense lower 3 expect=ok
+dispense upper 1 expect=ok
+
+# Inject deterministic stall after moving notes on the next 17-note dual dispense
+fault puloon stall=100%
+dispense dual 9 8 expect=error
+fault clear
+
+# Exactly 1 dispense frame was sent for the dual command (3 total), and cashout is now locked fail-closed
+assert dispense_frames == 3
+assert locked == true
+
+# Polling STATUS while stalled must fail with NotAcceptableResponse
+puloon status
+assert last_ok == false
+assert last_status == NotAcceptableResponse
+
+# Subsequent dispense attempts while locked must transmit zero additional frames
+dispense upper 1 expect=locked
+assert dispense_frames == 3
+
+# Cash-In must remain fully operational while Cashout is locked
+cashin 50 escrow=stack
+cashin 50 escrow=stack
+cashin 50 escrow=stack
+cashin 50 escrow=stack
+
+assert cashin_bills == 4
+assert cashin_amount == 200
+assert wire_interleaving == 0
+assert invariants == ok

@@ -1,0 +1,45 @@
+# Scenario 4: Concurrent multi-device workers + hardware power-cycle recovery
+setup seed=1004 profile=clean upper=100 lower=100 paper=120
+
+# Pre-load state before parallel stress block
+coin 1 3
+modem data up
+assert coins_count == 3
+assert modem_data == up
+
+# Execute concurrent commands across all 5 devices (checked by Invariant 6: NoWireInterleaving)
+parallel
+  dispense dual 2 2 expect=ok
+  puloon status
+  puloon rom
+  cashin 20 escrow=stack
+  modem ussd "*100#"
+  print "PARALLEL RECEIPT" qr="https://example.invalid/parallel"
+  printer status
+end
+
+assert wire_interleaving == 0
+assert locked == false
+assert cashin_bills == 1
+assert cashin_amount == 20
+assert last_ussd contains Balance
+assert printer_jobs == 1
+assert last_receipt contains "PARALLEL RECEIPT"
+
+# Cold hardware power-cycle across all devices
+powercycle all
+assert cctalk_counter == 0
+assert modem_data == down
+assert locked == false
+
+# Accept 2 more coins after power-cycle (3 -> 0 -> 2 regression handled cleanly)
+coin 2 2
+assert coins_count == 5
+assert cctalk_counter == 2
+
+# Verify clean reconnect and AT ping after power-cycle
+reconnect modem
+modem ping
+assert last_ok == true
+assert wire_interleaving == 0
+assert invariants == ok

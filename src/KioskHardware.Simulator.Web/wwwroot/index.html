@@ -1,0 +1,1431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KioskHardware DST Monitor</title>
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --panel: #111821;
+      --panel-alt: #0f151d;
+      --border: #223042;
+      --text: #dce6f2;
+      --muted: #7f93aa;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+      --tx: #38bdf8;
+      --rx: #4ade80;
+      --fault: #f87171;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 1.45;
+    }
+
+    .shell {
+      max-width: 1520px;
+      margin: 0 auto;
+      padding: 14px 16px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .topbar {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-title {
+      font-weight: 700;
+      font-size: 16px;
+      letter-spacing: 0.2px;
+    }
+
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--warn);
+      box-shadow: 0 0 8px rgba(245, 158, 11, 0.7);
+      transition: background 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .dot.live {
+      background: var(--ok);
+      box-shadow: 0 0 8px rgba(34, 197, 94, 0.8);
+    }
+
+    .metrics {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+
+    .pill {
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 4px 9px;
+      white-space: nowrap;
+    }
+
+    .pill b {
+      color: var(--accent);
+    }
+
+    .pill.faults b {
+      color: var(--fault);
+    }
+
+    .pill.checks b {
+      color: var(--ok);
+    }
+
+    .toolbar-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    button, select, input[type="number"] {
+      font-family: var(--sans);
+      font-size: 12px;
+      color: var(--text);
+      background: #172130;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+    }
+
+    button {
+      cursor: pointer;
+      font-weight: 600;
+      transition: border-color 0.15s ease, background 0.15s ease, transform 0.05s ease;
+    }
+
+    button:hover {
+      border-color: var(--accent);
+      background: #1d2b3e;
+    }
+
+    button:active {
+      transform: translateY(1px);
+    }
+
+    button.primary {
+      background: #0f3d5e;
+      border-color: #1f74a8;
+      color: #e6f6ff;
+    }
+
+    button.primary:hover {
+      background: #15527c;
+    }
+
+    button.danger {
+      background: #3d161b;
+      border-color: #7f2933;
+      color: #ffd7dc;
+    }
+
+    button.danger:hover {
+      background: #551d24;
+    }
+
+    button.ok {
+      background: #123823;
+      border-color: #1e6b3f;
+      color: #d6ffe5;
+    }
+
+    button.active {
+      border-color: var(--accent);
+      background: #12334d;
+    }
+
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(265px, 1fr));
+      gap: 12px;
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border-bottom: 1px solid #1b2736;
+      padding-bottom: 7px;
+    }
+
+    .card-title {
+      font-weight: 700;
+      font-size: 13px;
+      letter-spacing: 0.2px;
+    }
+
+    .badge {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 4px;
+      text-transform: uppercase;
+      border: 1px solid transparent;
+    }
+
+    .badge.ok {
+      color: #86efac;
+      background: rgba(34, 197, 94, 0.14);
+      border-color: rgba(34, 197, 94, 0.35);
+    }
+
+    .badge.warn {
+      color: #fde68a;
+      background: rgba(245, 158, 11, 0.14);
+      border-color: rgba(245, 158, 11, 0.35);
+    }
+
+    .badge.err {
+      color: #fca5a5;
+      background: rgba(239, 68, 68, 0.16);
+      border-color: rgba(239, 68, 68, 0.42);
+    }
+
+    .badge.info {
+      color: #7dd3fc;
+      background: rgba(56, 189, 248, 0.14);
+      border-color: rgba(56, 189, 248, 0.35);
+    }
+
+    .meter-row {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .meter-label {
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .meter-label span:last-child {
+      color: var(--text);
+    }
+
+    .bar {
+      height: 8px;
+      border-radius: 99px;
+      background: #1a2432;
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      background: var(--ok);
+      width: 0%;
+      transition: width 0.25s ease, background 0.25s ease;
+    }
+
+    .bar-fill.warn {
+      background: var(--warn);
+    }
+
+    .bar-fill.err {
+      background: var(--err);
+    }
+
+    .bar-fill.info {
+      background: var(--accent);
+    }
+
+    .kv-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px 10px;
+      font-family: var(--mono);
+      font-size: 11px;
+    }
+
+    .kv-k {
+      color: var(--muted);
+    }
+
+    .kv-v {
+      text-align: right;
+      color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .receipt-preview {
+      background: #e9eef3;
+      color: #111827;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      line-height: 1.3;
+      padding: 8px;
+      border-radius: 6px;
+      white-space: pre-wrap;
+      max-height: 120px;
+      overflow: auto;
+      border: 1px dashed #64748b;
+    }
+
+    .middle-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+      gap: 12px;
+    }
+
+    .section-title {
+      font-size: 13px;
+      font-weight: 700;
+      margin: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .btn-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .scenario-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .scenario-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: var(--panel-alt);
+      border: 1px solid #1d2a3a;
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 12px;
+    }
+
+    .scenario-meta {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .scenario-summary {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .sliders {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+      gap: 8px 12px;
+    }
+
+    .slider-item {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 11px;
+    }
+
+    .slider-head {
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--mono);
+      color: var(--muted);
+    }
+
+    .slider-head b {
+      color: var(--text);
+    }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+    }
+
+    .fuzz-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+    }
+
+    .fuzz-controls label {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      color: var(--muted);
+    }
+
+    .fuzz-controls input[type="number"] {
+      width: 72px;
+      font-family: var(--mono);
+    }
+
+    .breakdown-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 6px;
+      font-family: var(--mono);
+      font-size: 11px;
+    }
+
+    .bd-row {
+      background: var(--panel-alt);
+      border: 1px solid #1d2a3a;
+      border-radius: 5px;
+      padding: 4px 8px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .logs-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+      gap: 12px;
+    }
+
+    .feed {
+      background: #080b0f;
+      border: 1px solid #1c2838;
+      border-radius: 6px;
+      padding: 8px;
+      height: 290px;
+      overflow-y: auto;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      line-height: 1.5;
+    }
+
+    .wire-line {
+      display: grid;
+      grid-template-columns: 44px 48px 74px 1fr;
+      gap: 6px;
+      border-bottom: 1px solid #121a24;
+      padding: 2px 4px;
+      word-break: break-word;
+    }
+
+    .wire-line.dir-Tx {
+      color: #cfefff;
+    }
+
+    .wire-line.dir-Rx {
+      color: #d6ffe5;
+    }
+
+    .wire-line.dir-Fault {
+      color: #fecaca;
+      background: rgba(239, 68, 68, 0.14);
+    }
+
+    .tag-tx {
+      color: var(--tx);
+      font-weight: 700;
+    }
+
+    .tag-rx {
+      color: var(--rx);
+      font-weight: 700;
+    }
+
+    .tag-fault {
+      color: var(--fault);
+      font-weight: 700;
+    }
+
+    .hex-ack {
+      color: #4ade80;
+      font-weight: 700;
+    }
+
+    .hex-nak {
+      color: #fbbf24;
+      font-weight: 700;
+    }
+
+    .trace-line {
+      padding: 2px 4px;
+      border-bottom: 1px solid #121a24;
+    }
+
+    .trace-line.fault {
+      color: var(--fault);
+    }
+
+    .dsl-editor {
+      width: 100%;
+      min-height: 190px;
+      resize: vertical;
+      background: #080b0f;
+      color: #dbeafe;
+      border: 1px solid #1c2838;
+      border-radius: 6px;
+      padding: 10px;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+
+    .dsl-results {
+      background: #080b0f;
+      border: 1px solid #1c2838;
+      border-radius: 6px;
+      padding: 8px;
+      max-height: 220px;
+      overflow-y: auto;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      line-height: 1.45;
+    }
+
+    .dsl-row {
+      display: grid;
+      grid-template-columns: 44px 48px 1fr;
+      gap: 8px;
+      padding: 2px 4px;
+      border-bottom: 1px solid #121a24;
+    }
+
+    .dsl-row.pass {
+      color: #86efac;
+    }
+
+    .dsl-row.fail {
+      color: #fecaca;
+      background: rgba(239, 68, 68, 0.16);
+    }
+
+    .status-banner {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span id="sseDot" class="dot"></span>
+        <span class="brand-title">KioskHardware DST Monitor</span>
+        <span id="sseLabel" class="status-banner">connecting...</span>
+      </div>
+      <div class="metrics">
+        <span class="pill">SEED <b id="mSeed">42</b></span>
+        <span class="pill">PROFILE <b id="mProfile">Flaky</b></span>
+        <span class="pill">STEP <b id="mStep">0</b></span>
+        <span class="pill">OPS <b id="mOps">0</b></span>
+        <span class="pill faults">FAULTS <b id="mFaults">0</b></span>
+        <span class="pill checks">INVARIANTS <b id="mChecks">0</b></span>
+      </div>
+      <div class="toolbar-actions">
+        <button id="btnStep" class="primary">Step (+1)</button>
+        <button id="btnAuto">Auto-Step: OFF</button>
+        <button id="btnReset">Reset</button>
+      </div>
+    </header>
+
+    <div id="statusMsg" class="status-banner">Ready.</div>
+
+    <section class="cards">
+      <article class="card">
+        <div class="card-head">
+          <span class="card-title">Puloon LCDM-2000</span>
+          <span id="puloonBadge" class="badge ok">READY</span>
+        </div>
+        <div class="meter-row">
+          <div class="meter-label"><span>Upper Cassette</span><span id="puloonUpperText">0 / 0</span></div>
+          <div class="bar"><div id="puloonUpperBar" class="bar-fill"></div></div>
+        </div>
+        <div class="meter-row">
+          <div class="meter-label"><span>Lower Cassette</span><span id="puloonLowerText">0 / 0</span></div>
+          <div class="bar"><div id="puloonLowerBar" class="bar-fill"></div></div>
+        </div>
+        <div class="kv-grid">
+          <span class="kv-k">Reject Tray</span><span id="puloonReject" class="kv-v">0</span>
+          <span class="kv-k">Dispensed U/L</span><span id="puloonDispensed" class="kv-v">0 / 0</span>
+          <span class="kv-k">Dispense Frames</span><span id="puloonFrames" class="kv-v">0</span>
+          <span class="kv-k">Stalled / PickUp</span><span id="puloonFlags" class="kv-v">no / no</span>
+          <span class="kv-k">Lock Reason</span><span id="puloonReason" class="kv-v">none</span>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <span class="card-title">CashCode CCNet</span>
+          <span id="ccStateBadge" class="badge info">Idling</span>
+        </div>
+        <div class="kv-grid">
+          <span class="kv-k">Port Open</span><span id="ccOpen" class="kv-v">true</span>
+          <span class="kv-k">Enabled / Escrow</span><span id="ccEnabled" class="kv-v">no / no</span>
+          <span class="kv-k">Stacker Count</span><span id="ccStackCount" class="kv-v">0</span>
+          <span class="kv-k">Stacker Amount</span><span id="ccStackAmount" class="kv-v">0</span>
+          <span class="kv-k">Accepted Bills</span><span id="ccAccepted" class="kv-v">0 (0)</span>
+          <span class="kv-k">Returned / Rej</span><span id="ccRetRej" class="kv-v">0 / 0</span>
+          <span class="kv-k">Escrow Note</span><span id="ccEscrow" class="kv-v">none</span>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <span class="card-title">ccTalk Coin Acceptor</span>
+          <span id="ctCounterBadge" class="badge info">CNT 0</span>
+        </div>
+        <div class="meter-row">
+          <div class="meter-label"><span>Event Ring Counter (1..255)</span><span id="ctCounterText">0 / 255</span></div>
+          <div class="bar"><div id="ctCounterBar" class="bar-fill info"></div></div>
+        </div>
+        <div class="kv-grid">
+          <span class="kv-k">Coins Inserted</span><span id="ctInserted" class="kv-v">0</span>
+          <span class="kv-k">Accepted Count</span><span id="ctAccepted" class="kv-v">0</span>
+          <span class="kv-k">Accepted Amount</span><span id="ctAmount" class="kv-v">0.00</span>
+          <span class="kv-k">Inhibit Mask</span><span id="ctInhibit" class="kv-v">0x0000</span>
+          <span class="kv-k">Master Inhibit</span><span id="ctMaster" class="kv-v">OFF</span>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <span class="card-title">3GPP / LTE Modem</span>
+          <span id="modemSimBadge" class="badge info">SIM 1</span>
+        </div>
+        <div class="meter-row">
+          <div class="meter-label"><span>Signal Strength</span><span id="modemSignalText">-71 dBm</span></div>
+          <div class="bar"><div id="modemSignalBar" class="bar-fill"></div></div>
+        </div>
+        <div class="kv-grid">
+          <span class="kv-k">RSSI</span><span id="modemRssi" class="kv-v">21</span>
+          <span class="kv-k">Registered</span><span id="modemReg" class="kv-v">YES</span>
+          <span class="kv-k">Data / APN</span><span id="modemData" class="kv-v">DOWN</span>
+          <span class="kv-k">Commands</span><span id="modemCmds" class="kv-v">0</span>
+          <span class="kv-k">Last USSD</span><span id="modemUssd" class="kv-v">none</span>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <span class="card-title">Custom VKP80II Printer</span>
+          <span id="printerBadge" class="badge ok">READY</span>
+        </div>
+        <div class="meter-row">
+          <div class="meter-label"><span>Paper Roll</span><span id="printerPaperText">80 / 80</span></div>
+          <div class="bar"><div id="printerPaperBar" class="bar-fill"></div></div>
+        </div>
+        <div class="kv-grid">
+          <span class="kv-k">Cover / Jam</span><span id="printerCover" class="kv-v">closed / no</span>
+          <span class="kv-k">Presenter</span><span id="printerPresenter" class="kv-v">empty</span>
+          <span class="kv-k">Jobs / Cuts</span><span id="printerJobs" class="kv-v">0 / 0</span>
+        </div>
+        <div id="receiptPreview" class="receipt-preview">(no receipt printed yet)</div>
+      </article>
+    </section>
+
+    <section class="middle-grid">
+      <div class="card">
+        <h2 class="section-title">
+          <span>Manual Hardware Actions &amp; Incident Scenarios</span>
+          <label class="status-banner"><input id="chkSlowMo" type="checkbox"> Slow-Mo Replay</label>
+        </h2>
+        <div class="btn-group">
+          <button data-action="dispense-upper">Dispense Upper (2)</button>
+          <button data-action="dispense-lower">Dispense Lower (2)</button>
+          <button data-action="dispense-dual" class="primary">Dispense Dual (2+2)</button>
+          <button data-action="reset-lock" class="ok">Reset Cashout Lock</button>
+          <button data-action="trigger-stall" class="danger">Trigger Stall</button>
+        </div>
+        <div class="btn-group">
+          <button data-action="cash-in">Cash-In Bill (20)</button>
+          <button data-action="escrow-return">Escrow Return</button>
+          <button data-action="coin-insert">Insert Coin</button>
+          <button data-action="coin-wrap">Coin Wrap 255-&gt;1</button>
+        </div>
+        <div class="btn-group">
+          <button data-action="modem-ussd">Modem USSD</button>
+          <button data-action="modem-sim-switch">Switch SIM</button>
+          <button data-action="trigger-usb-disconnect" class="danger">USB Disconnect</button>
+          <button data-action="print-receipt" class="primary">Print CP866 Receipt</button>
+          <button data-action="replace-paper">Replace Roll</button>
+          <button data-action="toggle-cover">Toggle Cover</button>
+        </div>
+
+        <div class="card-head" style="margin-top:4px;">
+          <span class="card-title">Real-World &amp; Concurrency Scenarios</span>
+          <button id="btnRunAllScenarios" class="ok">Run All 11</button>
+        </div>
+        <div id="scenarioList" class="scenario-list">
+          <div class="scenario-row"><div class="scenario-meta"><b>1. Dual timeout + dispenser stall</b><div id="scSum1" class="scenario-summary">Not run yet</div></div><button data-scenario="1">Run</button></div>
+          <div class="scenario-row"><div class="scenario-meta"><b>2. PickUpError vs clean UpperBillEnd</b><div id="scSum2" class="scenario-summary">Not run yet</div></div><button data-scenario="2">Run</button></div>
+          <div class="scenario-row"><div class="scenario-meta"><b>3. CashCode short Identify + escrow return</b><div id="scSum3" class="scenario-summary">Not run yet</div></div><button data-scenario="3">Run</button></div>
+          <div class="scenario-row"><div class="scenario-meta"><b>4. Modem USB disconnect + port exclusion</b><div id="scSum4" class="scenario-summary">Not run yet</div></div><button data-scenario="4">Run</button></div>
+          <div class="scenario-row"><div class="scenario-meta"><b>5. VKP80II paper lifecycle + presenter</b><div id="scSum5" class="scenario-summary">Not run yet</div></div><button data-scenario="5">Run</button></div>
+          <div class="scenario-row"><div class="scenario-meta"><b>6. Puloon race: dispense vs status + power-cycle</b><div id="scSum6" class="scenario-summary">Not run yet</div></div><button data-scenario="6">Run</button></div>
+          <div class="scenario-row"><div class="scenario-meta"><b>7. CashCode race: poll/events vs control + power-cycle</b><div id="scSum7" class="scenario-summary">Not run yet</div></div><button data-scenario="7">Run</button></div>
+          <div class="scenario-row"><div class="scenario-meta"><b>8. ccTalk race: poll vs stop + power-cycle</b><div id="scSum8" class="scenario-summary">Not run yet</div></div><button data-scenario="8">Run</button></div>
+          <div class="scenario-row"><div class="scenario-meta"><b>9. Modem race: parallel AT + USB disconnect + power-cycle</b><div id="scSum9" class="scenario-summary">Not run yet</div></div><button data-scenario="9">Run</button></div>
+          <div class="scenario-row"><div class="scenario-meta"><b>10. VKP80II race: CP866 print vs DLE EOT status</b><div id="scSum10" class="scenario-summary">Not run yet</div></div><button data-scenario="10">Run</button></div>
+          <div class="scenario-row"><div class="scenario-meta"><b>11. Mid-flight DisposeAsync across all 5 clients</b><div id="scSum11" class="scenario-summary">Not run yet</div></div><button data-scenario="11">Run</button></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 class="section-title">
+          <span>Chaos / Fault Injection &amp; DST Fuzzer</span>
+          <span class="btn-group">
+            <button data-preset="clean">Clean</button>
+            <button data-preset="flaky" class="active">Flaky</button>
+            <button data-preset="harsh">Harsh</button>
+          </span>
+        </h2>
+
+        <div class="fuzz-controls">
+          <label>Seed <input id="inSeed" type="number" value="42"></label>
+          <button id="btnApplyChaos" class="primary">Apply &amp; Reset</button>
+        </div>
+
+        <div id="slidersGrid" class="sliders"></div>
+
+        <div class="card-head" style="margin-top:4px;">
+          <span class="card-title">Soak DST Fuzz Runner</span>
+          <span id="fuzzBadge" class="badge info">IDLE</span>
+        </div>
+        <div class="fuzz-controls">
+          <label>Start <input id="inFuzzStart" type="number" value="1"></label>
+          <label>Seeds (0=forever) <input id="inFuzzSeeds" type="number" value="5000" min="0" style="width:94px;"></label>
+          <label>Steps <input id="inFuzzSteps" type="number" value="35" min="1" max="1000"></label>
+          <label>Parallel <input id="inFuzzParallel" type="number" value="4" min="1" max="128" style="width:58px;"></label>
+          <select id="inFuzzProfile">
+            <option value="harsh" selected>Harsh</option>
+            <option value="flaky">Flaky</option>
+            <option value="clean">Clean</option>
+          </select>
+          <label>Out Dir <input id="inFuzzOutDir" type="text" placeholder="./fuzz-runs/web" style="width:128px;font-family:var(--mono);"></label>
+          <button id="btnRunFuzz" class="primary">Start Fuzz</button>
+          <button id="btnStopFuzz" class="danger">Stop</button>
+        </div>
+        <div class="bar"><div id="fuzzProgressBar" class="bar-fill info"></div></div>
+        <div id="fuzzStats" class="status-banner">Start fuzz to run multi-threaded O(1)-RAM soak testing.</div>
+        <div id="fuzzBreakdown" class="breakdown-grid"></div>
+        <div id="fuzzFailures" class="scenario-list"></div>
+      </div>
+    </section>
+
+    <section class="logs-grid">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">Wire Inspector (TX / RX / FAULT)</span>
+          <span class="btn-group">
+            <select id="wireFilter">
+              <option value="ALL">All Devices</option>
+              <option value="Puloon">Puloon</option>
+              <option value="CashCode">CashCode</option>
+              <option value="CcTalk">CcTalk</option>
+              <option value="Modem">Modem</option>
+              <option value="Printer">Printer</option>
+            </select>
+            <button id="btnClearWire">Clear View</button>
+          </span>
+        </div>
+        <div id="wireFeed" class="feed"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">Simulation Trace</span>
+          <span id="traceCount" class="status-banner">0 entries</span>
+        </div>
+        <div id="traceFeed" class="feed"></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <span class="card-title">Scenario Script (DSL .kiosk)</span>
+        <span class="btn-group">
+          <select id="dslSelect"></select>
+          <label class="status-banner"><input id="chkDslSlowMo" type="checkbox"> Slow-Mo</label>
+          <button id="btnRunScript" class="primary">Run Script</button>
+          <span id="dslBadge" class="badge info">IDLE</span>
+        </span>
+      </div>
+      <textarea id="dslEditor" class="dsl-editor" spellcheck="false" placeholder="# Write declarative .kiosk commands here..."></textarea>
+      <div id="dslSummary" class="status-banner">Select a built-in .kiosk script or edit your own and press Run Script.</div>
+      <div id="dslResults" class="dsl-results"></div>
+    </section>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const PRESETS = {
+        clean: {
+          ackDropBeforeExecuteRate: 0,
+          ackDropAfterExecuteRate: 0,
+          responseTimeoutAfterAckRate: 0,
+          truncatedFrameRate: 0,
+          corruptChecksumRate: 0,
+          leadingNoiseRate: 0,
+          chunkedReadRate: 0,
+          portDisconnectRate: 0,
+          stallAfterDispenseRate: 0
+        },
+        flaky: {
+          ackDropBeforeExecuteRate: 0.05,
+          ackDropAfterExecuteRate: 0.02,
+          responseTimeoutAfterAckRate: 0.05,
+          truncatedFrameRate: 0.05,
+          corruptChecksumRate: 0.06,
+          leadingNoiseRate: 0.10,
+          chunkedReadRate: 0.25,
+          portDisconnectRate: 0.03,
+          stallAfterDispenseRate: 0.02
+        },
+        harsh: {
+          ackDropBeforeExecuteRate: 0.14,
+          ackDropAfterExecuteRate: 0.06,
+          responseTimeoutAfterAckRate: 0.12,
+          truncatedFrameRate: 0.10,
+          corruptChecksumRate: 0.12,
+          leadingNoiseRate: 0.22,
+          chunkedReadRate: 0.45,
+          portDisconnectRate: 0.08,
+          stallAfterDispenseRate: 0.06
+        }
+      };
+
+      const SLIDER_DEFS = [
+        ["ackDropBeforeExecuteRate", "ACK Drop Before"],
+        ["ackDropAfterExecuteRate", "ACK Drop After"],
+        ["responseTimeoutAfterAckRate", "Resp Timeout"],
+        ["truncatedFrameRate", "Truncated Frame"],
+        ["corruptChecksumRate", "Corrupt Checksum"],
+        ["leadingNoiseRate", "Leading Noise"],
+        ["chunkedReadRate", "Chunked Read"],
+        ["portDisconnectRate", "Port Disconnect"],
+        ["stallAfterDispenseRate", "Stall After Disp"]
+      ];
+
+      const FAULT_KEYS = [
+        ["ackDropBefore", "AckDropBefore"],
+        ["ackDropAfter", "AckDropAfter"],
+        ["responseTimeoutAfterAck", "ResponseTimeoutAfterAck"],
+        ["truncatedFrame", "TruncatedFrame"],
+        ["corruptChecksum", "CorruptChecksum"],
+        ["leadingNoise", "LeadingNoise"],
+        ["chunkedRead", "ChunkedRead"],
+        ["portDisconnect", "PortDisconnect"],
+        ["stallAfterDispense", "StallAfterDispense"]
+      ];
+
+      let activePreset = "flaky";
+      let wireItems = [];
+      let traceItems = [];
+      let autoTimer = null;
+      let wireClearAfterSeq = 0;
+
+      const byId = (id) => document.getElementById(id);
+
+      function buildSliders() {
+        const host = byId("slidersGrid");
+        host.innerHTML = "";
+        SLIDER_DEFS.forEach(([key, label]) => {
+          const val = Math.round((PRESETS.flaky[key] || 0) * 100);
+          const wrap = document.createElement("div");
+          wrap.className = "slider-item";
+          wrap.innerHTML =
+            '<div class="slider-head"><span>' + label + '</span><b id="val_' + key + '">' + val + '%</b></div>' +
+            '<input id="sl_' + key + '" type="range" min="0" max="50" step="1" value="' + val + '">';
+          host.appendChild(wrap);
+          const input = byId("sl_" + key);
+          input.addEventListener("input", () => {
+            byId("val_" + key).textContent = input.value + "%";
+            activePreset = "custom";
+            highlightPreset("custom");
+          });
+        });
+      }
+
+      function highlightPreset(name) {
+        document.querySelectorAll("button[data-preset]").forEach((btn) => {
+          btn.classList.toggle("active", btn.dataset.preset === name);
+        });
+      }
+
+      function applyPresetToSliders(name) {
+        const preset = PRESETS[name];
+        if (!preset) return;
+        activePreset = name;
+        highlightPreset(name);
+        SLIDER_DEFS.forEach(([key]) => {
+          const pct = Math.round((preset[key] || 0) * 100);
+          byId("sl_" + key).value = String(pct);
+          byId("val_" + key).textContent = pct + "%";
+        });
+      }
+
+      function readCustomFaults() {
+        const obj = {};
+        SLIDER_DEFS.forEach(([key]) => {
+          obj[key] = Number(byId("sl_" + key).value) / 100;
+        });
+        return obj;
+      }
+
+      function setBar(el, val, max, warnLow) {
+        const safeMax = max > 0 ? max : 1;
+        const pct = Math.max(0, Math.min(100, (val / safeMax) * 100));
+        el.style.width = pct.toFixed(1) + "%";
+        el.classList.remove("warn", "err");
+        if (warnLow !== null) {
+          if (val <= 0) el.classList.add("err");
+          else if (val <= warnLow) el.classList.add("warn");
+        }
+      }
+
+      function escapeHtml(text) {
+        return String(text)
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;");
+      }
+
+      function highlightHex(hex, direction) {
+        if (!hex) return "";
+        if (direction === "Fault") return escapeHtml(hex);
+        const tokens = hex.split(" ").map((tok) => {
+          if (tok === "06") return '<span class="hex-ack">06</span>';
+          if (tok === "15") return '<span class="hex-nak">15</span>';
+          return escapeHtml(tok);
+        });
+        return tokens.join(" ");
+      }
+
+      function renderWire() {
+        const filter = byId("wireFilter").value;
+        const feed = byId("wireFeed");
+        const filtered = wireItems.filter((f) => {
+          if (f.sequence <= wireClearAfterSeq) return false;
+          if (filter !== "ALL" && f.device !== filter) return false;
+          return true;
+        });
+
+        const html = filtered.slice(-120).map((f) => {
+          const dir = String(f.direction || "Tx");
+          const tagCls = dir === "Tx" ? "tag-tx" : dir === "Rx" ? "tag-rx" : "tag-fault";
+          return (
+            '<div class="wire-line dir-' + dir + '">' +
+            '<span>#' + String(f.sequence).padStart(3, "0") + '</span>' +
+            '<span class="' + tagCls + '">' + dir.toUpperCase() + '</span>' +
+            '<span>' + escapeHtml(f.device) + '</span>' +
+            '<span><b>' + escapeHtml(f.note || "") + '</b> ' + highlightHex(f.hexBytes, dir) + '</span>' +
+            '</div>'
+          );
+        }).join("");
+
+        feed.innerHTML = html || '<div class="status-banner">No matching wire frames.</div>';
+        feed.scrollTop = feed.scrollHeight;
+      }
+
+      function renderTrace() {
+        const feed = byId("traceFeed");
+        byId("traceCount").textContent = traceItems.length + " entries";
+        const html = traceItems.slice(-100).map((line) => {
+          const isFault = line.indexOf("FAULT") >= 0 || line.indexOf("LOCKED") >= 0 || line.indexOf("ERR") >= 0;
+          return '<div class="trace-line ' + (isFault ? "fault" : "") + '">' + escapeHtml(line) + '</div>';
+        }).join("");
+        feed.innerHTML = html || '<div class="status-banner">No trace entries yet.</div>';
+        feed.scrollTop = feed.scrollHeight;
+      }
+
+      function renderSnapshot(s) {
+        if (!s) return;
+        byId("mSeed").textContent = String(s.seed);
+        byId("mProfile").textContent = s.profileName;
+        byId("mStep").textContent = String(s.currentStep);
+        byId("mOps").textContent = String(s.operationsExecuted);
+        byId("mFaults").textContent = String(s.totalFaultsInjected);
+        byId("mChecks").textContent = String(s.invariantChecksPassed);
+
+        const p = s.puloon;
+        const pBadge = byId("puloonBadge");
+        pBadge.textContent = p.isCashoutLocked ? "LOCKED" : "READY";
+        pBadge.className = "badge " + (p.isCashoutLocked ? "err" : "ok");
+        byId("puloonUpperText").textContent = p.upperCassetteNotes + " / " + p.initialUpperNotes;
+        byId("puloonLowerText").textContent = p.lowerCassetteNotes + " / " + p.initialLowerNotes;
+        setBar(byId("puloonUpperBar"), p.upperCassetteNotes, p.initialUpperNotes, p.nearEndThreshold);
+        setBar(byId("puloonLowerBar"), p.lowerCassetteNotes, p.initialLowerNotes, p.nearEndThreshold);
+        byId("puloonReject").textContent = String(p.rejectTrayNotes);
+        byId("puloonDispensed").textContent = p.dispensedUpper + " / " + p.dispensedLower;
+        byId("puloonFrames").textContent = String(p.dispenseFramesReceived);
+        byId("puloonFlags").textContent = (p.isStalled ? "YES" : "no") + " / " + (p.pickUpErrorActive ? "YES" : "no");
+        byId("puloonReason").textContent = p.cashoutLockReason || "none";
+        byId("puloonReason").title = p.cashoutLockReason || "none";
+
+        const c = s.cashCode;
+        byId("ccStateBadge").textContent = c.state;
+        byId("ccOpen").textContent = c.isOpen ? "yes" : "no";
+        byId("ccEnabled").textContent = (c.isEnabled ? "yes" : "no") + " / " + (c.isEscrowEnabled ? "yes" : "no");
+        byId("ccStackCount").textContent = String(c.stackBoxCount);
+        byId("ccStackAmount").textContent = String(c.stackBoxAmount);
+        byId("ccAccepted").textContent = c.acceptedBillsCount + " (" + c.acceptedBillsAmount + ")";
+        byId("ccRetRej").textContent = c.returnedEscrowCount + " / " + c.rejectedBillsCount;
+        byId("ccEscrow").textContent = c.escrowNoteCode === null || c.escrowNoteCode === undefined ? "none" : String(c.escrowNoteCode);
+
+        const ct = s.ccTalk;
+        byId("ctCounterBadge").textContent = "CNT " + ct.eventCounter;
+        byId("ctCounterText").textContent = ct.eventCounter + " / 255";
+        setBar(byId("ctCounterBar"), ct.eventCounter, 255, null);
+        byId("ctInserted").textContent = String(ct.totalCoinsInserted);
+        byId("ctAccepted").textContent = String(ct.acceptedCoinsCount);
+        byId("ctAmount").textContent = Number(ct.acceptedCoinsAmount).toFixed(2);
+        byId("ctInhibit").textContent = "0x" + Number(ct.inhibitMask).toString(16).toUpperCase().padStart(4, "0");
+        byId("ctMaster").textContent = ct.masterInhibitEnabled ? "ON" : "OFF";
+
+        const m = s.modem;
+        byId("modemSimBadge").textContent = "SIM " + (m.activeSimSlot + 1);
+        byId("modemSignalText").textContent = m.signalDbm + " dBm";
+        const rssiVal = m.signalRssi === 99 ? 0 : m.signalRssi;
+        setBar(byId("modemSignalBar"), rssiVal, 31, 8);
+        byId("modemRssi").textContent = String(m.signalRssi);
+        byId("modemReg").textContent = m.isRegistered ? "YES" : "NO";
+        byId("modemData").textContent = m.isDataConnected ? (m.connectedApn || "UP") : "DOWN";
+        byId("modemCmds").textContent = String(m.commandsHandled);
+        byId("modemUssd").textContent = m.lastUssdReply || "none";
+        byId("modemUssd").title = m.lastUssdReply || "none";
+
+        const pr = s.printer;
+        const prBadge = byId("printerBadge");
+        if (pr.isPaperOut || pr.isCoverOpen || pr.isPaperJammed || pr.hasCutterError) {
+          prBadge.textContent = pr.isPaperOut ? "PAPER OUT" : pr.isCoverOpen ? "COVER OPEN" : "ERROR";
+          prBadge.className = "badge err";
+        } else if (pr.isPaperNearEnd) {
+          prBadge.textContent = "NEAR END";
+          prBadge.className = "badge warn";
+        } else {
+          prBadge.textContent = "READY";
+          prBadge.className = "badge ok";
+        }
+        byId("printerPaperText").textContent = pr.paperLinesRemaining + " / " + pr.initialPaperLines;
+        setBar(byId("printerPaperBar"), pr.paperLinesRemaining, pr.initialPaperLines, pr.nearEndThreshold);
+        byId("printerCover").textContent = (pr.isCoverOpen ? "OPEN" : "closed") + " / " + (pr.isPaperJammed ? "YES" : "no");
+        byId("printerPresenter").textContent = pr.hasTicketInPresenter ? "TICKET" : "empty";
+        byId("printerJobs").textContent = pr.printedJobsCount + " / " + pr.totalCutsCount;
+        byId("receiptPreview").textContent = pr.lastReceiptText || "(no receipt printed yet)";
+
+        if (Array.isArray(s.recentWireFrames)) {
+          wireItems = s.recentWireFrames.slice();
+          renderWire();
+        }
+        if (Array.isArray(s.recentTrace)) {
+          traceItems = s.recentTrace.slice();
+          renderTrace();
+        }
+      }
+
+      async function apiJson(url, method, body) {
+        const opts = { method: method || "GET", headers: {} };
+        if (body !== undefined) {
+          opts.headers["Content-Type"] = "application/json";
+          opts.body = JSON.stringify(body);
+        }
+        const res = await fetch(url, opts);
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || ("HTTP " + res.status));
+        }
+        return data;
+      }
+
+      async function runScenarioPlayback(details) {
+        const slowMo = byId("chkSlowMo").checked;
+        for (const item of details) {
+          const sumEl = byId("scSum" + item.id);
+          if (sumEl) {
+            sumEl.textContent = (item.passed ? "PASS: " : "FAIL: ") + item.summary;
+            sumEl.style.color = item.passed ? "#86efac" : "#fca5a5";
+          }
+          if (slowMo && item.snapshot && details.length === 1) {
+            wireClearAfterSeq = 0;
+            wireItems = [];
+            traceItems = [];
+            const frames = item.snapshot.recentWireFrames || [];
+            const traces = item.snapshot.recentTrace || [];
+            const maxLen = Math.max(frames.length, traces.length);
+            for (let i = 0; i < maxLen; i++) {
+              if (i < frames.length) wireItems.push(frames[i]);
+              if (i < traces.length) traceItems.push(traces[i]);
+              renderWire();
+              renderTrace();
+              await new Promise((r) => setTimeout(r, 45));
+            }
+          }
+          renderSnapshot(item.snapshot);
+        }
+        byId("statusMsg").textContent = "Executed " + details.length + " scenario(s).";
+      }
+
+      function renderFuzzProgress(p) {
+        if (!p) return;
+        const badge = byId("fuzzBadge");
+        const bar = byId("fuzzProgressBar");
+        const isForever = p.targetSeeds === 0;
+        if (p.isRunning) {
+          badge.textContent = isForever ? "RUNNING FOREVER" : "RUNNING";
+          badge.className = "badge warn";
+          if (isForever) {
+            bar.style.width = "100%";
+            bar.className = "bar-fill warn";
+          } else {
+            const pct = Math.min(100, (p.completedSeeds / Math.max(1, p.targetSeeds)) * 100);
+            bar.style.width = pct.toFixed(1) + "%";
+            bar.className = "bar-fill info";
+          }
+        } else if (p.completedSeeds === 0) {
+          badge.textContent = "IDLE";
+          badge.className = "badge info";
+          bar.style.width = "0%";
+        } else {
+          badge.textContent = p.failedSeedsCount === 0 ? "PASS" : "FAIL";
+          badge.className = "badge " + (p.failedSeedsCount === 0 ? "ok" : "err");
+          bar.style.width = "100%";
+          bar.className = "bar-fill " + (p.failedSeedsCount === 0 ? "" : "err");
+        }
+
+        const targetLabel = isForever ? "forever" : String(p.targetSeeds);
+        byId("fuzzStats").textContent =
+          "profile=" + p.profileName +
+          " | seeds=" + p.completedSeeds + "/" + targetLabel +
+          " | " + Math.round(p.seedsPerSec) + " seeds/s" +
+          " | " + Math.round(p.opsPerSec) + " ops/s" +
+          " | faults=" + p.totalFaults +
+          " | invariants=" + p.totalInvariants +
+          " | fails=" + p.failedSeedsCount +
+          " | RAM=" + Number(p.workingSetMb).toFixed(1) + "MB" +
+          " | " + Math.round(p.elapsedMs) + "ms";
+
+        const bd = p.perFaultCounts || {};
+        byId("fuzzBreakdown").innerHTML = FAULT_KEYS.map(([prop, label]) => {
+          const val = bd[prop] || 0;
+          return '<div class="bd-row"><span>' + label + '</span><b>' + val + '</b></div>';
+        }).join("");
+
+        const failHost = byId("fuzzFailures");
+        const fails = Array.isArray(p.recentFailures) ? p.recentFailures : [];
+        if (fails.length === 0) {
+          failHost.innerHTML = "";
+        } else {
+          failHost.innerHTML = fails.slice().reverse().slice(0, 12).map((f) => {
+            return '<div class="scenario-row">' +
+              '<div class="scenario-meta"><b>Seed ' + f.seed + ' (step ' + f.step + ') — ' + escapeHtml(f.invariantName) + '</b>' +
+              '<div class="scenario-summary">' + escapeHtml(f.message) + '</div></div>' +
+              '<button data-replay-seed="' + f.seed + '" data-replay-profile="' + escapeHtml(String(p.profileName || "harsh").toLowerCase()) + '">Replay</button>' +
+              '</div>';
+          }).join("");
+          failHost.querySelectorAll("button[data-replay-seed]").forEach((btn) => {
+            btn.addEventListener("click", async () => {
+              const seed = Number(btn.dataset.replaySeed);
+              const prof = btn.dataset.replayProfile || "harsh";
+              byId("inSeed").value = String(seed);
+              applyPresetToSliders(prof);
+              const snap = await apiJson("/api/reset", "POST", { seed: seed, profile: prof });
+              renderSnapshot(snap);
+              byId("statusMsg").textContent = "Loaded failing seed " + seed + " (" + prof + ") into live monitor.";
+            });
+          });
+        }
+      }
+
+      function connectSse() {
+        const es = new EventSource("/api/events");
+        es.onopen = () => {
+          byId("sseDot").classList.add("live");
+          byId("sseLabel").textContent = "SSE live";
+        };
+        es.onerror = () => {
+          byId("sseDot").classList.remove("live");
+          byId("sseLabel").textContent = "SSE reconnecting";
+        };
+        es.addEventListener("state", (ev) => {
+          try {
+            renderSnapshot(JSON.parse(ev.data));
+          } catch (_) {
+          }
+        });
+        es.addEventListener("wire", (ev) => {
+          try {
+            const frame = JSON.parse(ev.data);
+            if (!wireItems.length || wireItems[wireItems.length - 1].sequence !== frame.sequence) {
+              wireItems.push(frame);
+              if (wireItems.length > 260) wireItems.shift();
+              renderWire();
+            }
+          } catch (_) {
+          }
+        });
+        es.addEventListener("fuzz", (ev) => {
+          try {
+            renderFuzzProgress(JSON.parse(ev.data));
+          } catch (_) {
+          }
+        });
+      }
+
+      function wireControls() {
+        byId("btnStep").addEventListener("click", async () => {
+          try {
+            const s = await apiJson("/api/step", "POST");
+            renderSnapshot(s);
+            byId("statusMsg").textContent = "Executed step #" + s.currentStep + ".";
+          } catch (e) {
+            byId("statusMsg").textContent = "Error: " + e.message;
+          }
+        });
+
+        byId("btnAuto").addEventListener("click", () => {
+          if (autoTimer) {
+            clearInterval(autoTimer);
+            autoTimer = null;
+            byId("btnAuto").textContent = "Auto-Step: OFF";
+            byId("btnAuto").classList.remove("active");
+          } else {
+            autoTimer = setInterval(async () => {
+              try {
+                renderSnapshot(await apiJson("/api/step", "POST"));
+              } catch (_) {
+              }
+            }, 650);
+            byId("btnAuto").textContent = "Auto-Step: ON";
+            byId("btnAuto").classList.add("active");
+          }
+        });
+
+        async function doReset() {
+          wireClearAfterSeq = 0;
+          const seed = Number(byId("inSeed").value) || 42;
+          const payload = {
+            seed: seed,
+            profile: activePreset,
+            customFaults: readCustomFaults()
+          };
+          const s = await apiJson("/api/reset", "POST", payload);
+          renderSnapshot(s);
+          byId("statusMsg").textContent = "Reset kiosk (seed=" + s.seed + ", profile=" + s.profileName + ").";
+        }
+
+        byId("btnReset").addEventListener("click", () => doReset().catch((e) => { byId("statusMsg").textContent = "Error: " + e.message; }));
+        byId("btnApplyChaos").addEventListener("click", () => doReset().catch((e) => { byId("statusMsg").textContent = "Error: " + e.message; }));
+
+        document.querySelectorAll("button[data-preset]").forEach((btn) => {
+          btn.addEventListener("click", () => applyPresetToSliders(btn.dataset.preset));
+        });
+
+        document.querySelectorAll("button[data-action]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            try {
+              const res = await apiJson("/api/action/" + btn.dataset.action, "POST");
+              renderSnapshot(res.snapshot);
+              byId("statusMsg").textContent = res.message;
+            } catch (e) {
+              byId("statusMsg").textContent = "Error: " + e.message;
+            }
+          });
+        });
+
+        document.querySelectorAll("button[data-scenario]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            try {
+              const res = await apiJson("/api/scenarios/" + btn.dataset.scenario, "POST");
+              await runScenarioPlayback(res);
+            } catch (e) {
+              byId("statusMsg").textContent = "Error: " + e.message;
+            }
+          });
+        });
+
+        byId("btnRunAllScenarios").addEventListener("click", async () => {
+          try {
+            const res = await apiJson("/api/scenarios/all", "POST");
+            await runScenarioPlayback(res);
+          } catch (e) {
+            byId("statusMsg").textContent = "Error: " + e.message;
+          }
+        });
+
+        byId("btnRunFuzz").addEventListener("click", async () => {
+          try {
+            const progress = await apiJson("/api/fuzz/start", "POST", {
+              startSeed: Number(byId("inFuzzStart").value) || 1,
+              seeds: Number(byId("inFuzzSeeds").value),
+              steps: Number(byId("inFuzzSteps").value) || 35,
+              parallel: Number(byId("inFuzzParallel").value) || 4,
+              profile: byId("inFuzzProfile").value,
+              outDir: byId("inFuzzOutDir").value.trim() || null
+            });
+            renderFuzzProgress(progress);
+          } catch (e) {
+            byId("fuzzBadge").textContent = "ERROR";
+            byId("fuzzBadge").className = "badge err";
+            byId("fuzzStats").textContent = e.message;
+          }
+        });
+
+        byId("btnStopFuzz").addEventListener("click", async () => {
+          try {
+            const progress = await apiJson("/api/fuzz/stop", "POST");
+            renderFuzzProgress(progress);
+          } catch (e) {
+            byId("fuzzStats").textContent = e.message;
+          }
+        });
+
+        apiJson("/api/fuzz/status", "GET").then(renderFuzzProgress).catch(() => {});
+
+        byId("wireFilter").addEventListener("change", renderWire);
+        byId("btnClearWire").addEventListener("click", () => {
+          if (wireItems.length > 0) {
+            wireClearAfterSeq = wireItems[wireItems.length - 1].sequence;
+          }
+          renderWire();
+        });
+
+        let builtInScripts = [];
+        apiJson("/api/scripts", "GET").then((list) => {
+          builtInScripts = Array.isArray(list) ? list : [];
+          const sel = byId("dslSelect");
+          sel.innerHTML = "";
+          builtInScripts.forEach((sc, idx) => {
+            const opt = document.createElement("option");
+            opt.value = String(idx);
+            opt.textContent = sc.name;
+            sel.appendChild(opt);
+          });
+          if (builtInScripts.length > 0) {
+            byId("dslEditor").value = builtInScripts[0].content;
+          }
+        }).catch(() => {});
+
+        byId("dslSelect").addEventListener("change", () => {
+          const idx = Number(byId("dslSelect").value);
+          if (builtInScripts[idx]) {
+            byId("dslEditor").value = builtInScripts[idx].content;
+          }
+        });
+
+        byId("btnRunScript").addEventListener("click", async () => {
+          const badge = byId("dslBadge");
+          const sum = byId("dslSummary");
+          const out = byId("dslResults");
+          const selIdx = Number(byId("dslSelect").value);
+          const name = builtInScripts[selIdx] ? builtInScripts[selIdx].name : "editor.kiosk";
+          badge.textContent = "RUNNING";
+          badge.className = "badge warn";
+          out.innerHTML = "";
+
+          try {
+            const res = await apiJson("/api/script/run", "POST", {
+              name: name,
+              script: byId("dslEditor").value,
+              slowMo: byId("chkDslSlowMo").checked
+            });
+
+            if (res.snapshot) {
+              renderSnapshot(res.snapshot);
+            }
+
+            badge.textContent = res.passed ? "PASS" : "FAIL";
+            badge.className = "badge " + (res.passed ? "ok" : "err");
+            sum.textContent = res.passed
+              ? "PASS | " + res.scriptName + " | " + (res.steps ? res.steps.length : 0) + " steps | " + Math.round(res.totalElapsedMs) + "ms"
+              : "FAIL | " + (res.errorMessage || ("Line " + res.failedLine));
+
+            if (res.isParseError) {
+              out.innerHTML =
+                '<div class="dsl-row fail"><span>L' + (res.failedLine || "?") + '</span><span>ERR</span><span>' +
+                escapeHtml(res.errorMessage || "Parse error") + '</span></div>';
+            } else {
+              out.innerHTML = (res.steps || []).map((st) => {
+                const cls = st.passed ? "pass" : "fail";
+                return '<div class="dsl-row ' + cls + '">' +
+                  '<span>L' + st.lineNumber + '</span>' +
+                  '<span>' + (st.passed ? "PASS" : "FAIL") + '</span>' +
+                  '<span><b>' + escapeHtml(st.command) + '</b> — ' + escapeHtml(st.detail) + '</span>' +
+                  '</div>';
+              }).join("");
+            }
+          } catch (e) {
+            badge.textContent = "ERROR";
+            badge.className = "badge err";
+            sum.textContent = e.message;
+          }
+        });
+      }
+
+      buildSliders();
+      wireControls();
+      apiJson("/api/state", "GET").then(renderSnapshot).catch((e) => {
+        byId("statusMsg").textContent = "Initial load error: " + e.message;
+      });
+      connectSse();
+    })();
+  </script>
+</body>
+</html>

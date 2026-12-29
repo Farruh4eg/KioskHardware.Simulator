@@ -1,0 +1,34 @@
+# Scenario 3: Custom VKP80II thermal printer paper lifecycle and presenter eject/retract
+setup seed=1003 profile=clean upper=50 lower=50 paper=14
+
+printer status
+assert printer_status == Ready
+
+# First receipt brings roll into NearEnd and leaves ticket in presenter
+print "RECEIPT #1" qr="https://example.invalid/receipt/1"
+printer eject
+printer status
+assert printer_status == NearEnd
+assert printer_presenter == true
+assert printer_jobs == 1
+
+# Retract uncollected ticket
+printer retract
+assert printer_presenter == false
+
+# Print remaining lines to reach PaperOut
+print "RECEIPT #2" qr="https://example.invalid/receipt/2"
+print "RECEIPT #3"
+printer status
+assert printer_paper == 0
+assert printer_status == PaperOut
+
+# Replace roll, then verify cover-open state is reported cleanly before closing cover
+printer paper 100
+printer cover open
+printer status
+assert printer_status == CoverOpen
+printer cover close
+printer status
+assert printer_status == Ready
+assert invariants == ok

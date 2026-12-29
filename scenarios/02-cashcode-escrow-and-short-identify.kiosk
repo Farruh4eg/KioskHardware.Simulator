@@ -1,0 +1,23 @@
+# Scenario 2: CashCode short Identify (6 bytes) recovery and escrow accept/return balance
+setup seed=1002 profile=clean upper=50 lower=50 paper=80
+
+# Trigger a short 6-byte Identify reply (must be rejected safely)
+cashcode short_identify on
+cashcode identify
+assert last_ok == false
+
+# Subsequent Identify recovers cleanly
+cashcode identify
+assert last_ok == true
+
+# Mix accepted and escrow-returned bills
+cashin 20 escrow=stack
+cashin 100 escrow=return
+cashin 50 escrow=stack
+
+assert cashin_bills == 2
+assert cashin_amount == 70
+assert cashin_returned == 1
+assert locked == false
+assert wire_interleaving == 0
+assert invariants == ok
