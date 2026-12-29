@@ -26,8 +26,8 @@ namespace KioskHardware.Simulator.Devices
         private readonly List<int> _stackBoxNotes = new List<int>();
         private readonly Queue<(CcNetState State, byte? SubCode)> _pollQueue = new Queue<(CcNetState, byte?)>();
 
-        private byte? _pendingStackedCode;
-        private byte? _pendingReturnedCode;
+        private readonly Queue<byte> _pendingStackedCodes = new Queue<byte>();
+        private readonly Queue<byte> _pendingReturnedCodes = new Queue<byte>();
         private CcNetState? _lastEmittedPollState;
         private bool _disconnectOnNextRead;
 
@@ -77,6 +77,19 @@ namespace KioskHardware.Simulator.Devices
         }
 
         public byte? EscrowNoteCode { get; private set; }
+        public bool HasPendingBillEvent
+        {
+            get
+            {
+                lock (_sync)
+                {
+                    return EscrowNoteCode.HasValue ||
+                           _pendingStackedCodes.Count > 0 ||
+                           _pendingReturnedCodes.Count > 0 ||
+                           _pollQueue.Count > 0;
+                }
+            }
+        }
         public bool IsEnabled { get; private set; }
         public bool IsEscrowEnabled { get; private set; }
         public bool IsCassetteRemoved { get; set; }
@@ -117,8 +130,8 @@ namespace KioskHardware.Simulator.Devices
                 IsEnabled = false;
                 IsEscrowEnabled = false;
                 EscrowNoteCode = null;
-                _pendingStackedCode = null;
-                _pendingReturnedCode = null;
+                _pendingStackedCodes.Clear();
+                _pendingReturnedCodes.Clear();
                 _lastEmittedPollState = null;
                 _disconnectOnNextRead = false;
                 _rxQueue.Clear();
@@ -316,16 +329,15 @@ namespace KioskHardware.Simulator.Devices
             {
                 case CcNetCommand.Ack:
                     // Confirm delivery ONLY when the host is ACKing the latched BillStacked/BillReturned frame.
-                    if (_lastEmittedPollState == CcNetState.BillStacked && _pendingStackedCode.HasValue)
+                    if (_lastEmittedPollState == CcNetState.BillStacked && _pendingStackedCodes.Count > 0)
                     {
-                        _pendingStackedCode = null;
-                        _lastEmittedPollState = null;
+                        _pendingStackedCodes.Dequeue();
                     }
-                    else if (_lastEmittedPollState == CcNetState.BillReturned && _pendingReturnedCode.HasValue)
+                    else if (_lastEmittedPollState == CcNetState.BillReturned && _pendingReturnedCodes.Count > 0)
                     {
-                        _pendingReturnedCode = null;
-                        _lastEmittedPollState = null;
+                        _pendingReturnedCodes.Dequeue();
                     }
+                    _lastEmittedPollState = null;
                     return;
 
                 case CcNetCommand.Nak:
@@ -335,8 +347,8 @@ namespace KioskHardware.Simulator.Devices
                     EscrowNoteCode = null;
                     IsEnabled = false;
                     IsEscrowEnabled = false;
-                    _pendingStackedCode = null;
-                    _pendingReturnedCode = null;
+                    _pendingStackedCodes.Clear();
+                    _pendingReturnedCodes.Clear();
                     _lastEmittedPollState = null;
                     _pollQueue.Clear();
                     _pollQueue.Enqueue((CcNetState.Initialize, null));
@@ -345,14 +357,17 @@ namespace KioskHardware.Simulator.Devices
                     return;
 
                 case CcNetCommand.GetStatus:
+                    _lastEmittedPollState = null;
                     EnqueueResponseLocked(CcNetFrame.BuildCommand((CcNetCommand)0x00, new byte[6]));
                     return;
 
                 case CcNetCommand.SetSecurity:
+                    _lastEmittedPollState = null;
                     EnqueueResponseLocked(CcNetFrame.BuildAck());
                     return;
 
                 case CcNetCommand.Identification:
+                    _lastEmittedPollState = null;
                     if (ForceShortIdentifyOnce)
                     {
                         ForceShortIdentifyOnce = false;
@@ -366,6 +381,7 @@ namespace KioskHardware.Simulator.Devices
                     return;
 
                 case CcNetCommand.EnableBillTypes:
+                    _lastEmittedPollState = null;
                     if (frame.Length >= 10)
                     {
                         var anyEnabled = frame[4] != 0 || frame[5] != 0 || frame[6] != 0;
@@ -384,9 +400,9 @@ namespace KioskHardware.Simulator.Devices
                         _stackBoxNoteCodes.Add(code);
                         _billTable.TryGetDenomination(code, out var denom);
                         _stackBoxNotes.Add(denom);
-                        _pendingStackedCode = code;
-                        _lastEmittedPollState = null;
+                        _pendingStackedCodes.Enqueue(code);
                     }
+                    _lastEmittedPollState = null;
                     EnqueueResponseLocked(CcNetFrame.BuildAck());
                     return;
 
@@ -395,13 +411,14 @@ namespace KioskHardware.Simulator.Devices
                     {
                         var code = EscrowNoteCode.Value;
                         EscrowNoteCode = null;
-                        _pendingReturnedCode = code;
-                        _lastEmittedPollState = null;
+                        _pendingReturnedCodes.Enqueue(code);
                     }
+                    _lastEmittedPollState = null;
                     EnqueueResponseLocked(CcNetFrame.BuildAck());
                     return;
 
                 case CcNetCommand.Hold:
+                    _lastEmittedPollState = null;
                     EnqueueResponseLocked(CcNetFrame.BuildAck());
                     return;
 
@@ -410,6 +427,7 @@ namespace KioskHardware.Simulator.Devices
                     return;
 
                 default:
+                    _lastEmittedPollState = null;
                     EnqueueResponseLocked(CcNetFrame.BuildCommand((CcNetCommand)CcNetState.IllegalCommand));
                     return;
             }
@@ -423,16 +441,16 @@ namespace KioskHardware.Simulator.Devices
                 return CcNetFrame.BuildCommand((CcNetCommand)CcNetState.DropCassetteOutOfPosition);
             }
 
-            if (_pendingStackedCode.HasValue)
+            if (_pendingStackedCodes.Count > 0)
             {
                 _lastEmittedPollState = CcNetState.BillStacked;
-                return CcNetFrame.BuildCommand((CcNetCommand)CcNetState.BillStacked, new[] { _pendingStackedCode.Value });
+                return CcNetFrame.BuildCommand((CcNetCommand)CcNetState.BillStacked, new[] { _pendingStackedCodes.Peek() });
             }
 
-            if (_pendingReturnedCode.HasValue)
+            if (_pendingReturnedCodes.Count > 0)
             {
                 _lastEmittedPollState = CcNetState.BillReturned;
-                return CcNetFrame.BuildCommand((CcNetCommand)CcNetState.BillReturned, new[] { _pendingReturnedCode.Value });
+                return CcNetFrame.BuildCommand((CcNetCommand)CcNetState.BillReturned, new[] { _pendingReturnedCodes.Peek() });
             }
 
             while (_pollQueue.Count > 0)

@@ -349,6 +349,14 @@ namespace KioskHardware.Simulator.Simulation
             kiosk.PrinterDeviceSim.WireDelay = TimeSpan.FromMilliseconds(printerDelayMs);
 
             var wireTap = kiosk.EnableWireTap(WireTapCapacity);
+            var cashCodeLog = new CashCodeWireLog(WireTapCapacity);
+            wireTap.OnFrame = frame =>
+            {
+                if (string.Equals(frame.Device, "CashCode", StringComparison.Ordinal))
+                {
+                    cashCodeLog.RecordFrame(frame);
+                }
+            };
             long roundOps = 0;
             var roundFailed = false;
             var roundCancelledEarly = false;
@@ -387,7 +395,7 @@ namespace KioskHardware.Simulator.Simulation
                 workers[1] = Task.Run(() => RunPuloonBackgroundWorkerAsync(
                     kiosk, NewWorkerRng(intSeed, 2), workersCts, fatalErrors, () => Interlocked.Increment(ref roundOps)));
                 workers[2] = Task.Run(() => RunCashCodeChaosWorkerAsync(
-                    kiosk, validatorDelayMs, NewWorkerRng(intSeed, 3), workersCts, fatalErrors, () => Interlocked.Increment(ref roundOps)));
+                    kiosk, validatorDelayMs, cashCodeLog, NewWorkerRng(intSeed, 3), workersCts, fatalErrors, () => Interlocked.Increment(ref roundOps)));
                 workers[3] = Task.Run(() => RunCcTalkWorkerAsync(
                     kiosk, intSeed, roundNumber, NewWorkerRng(intSeed, 4), workersCts, fatalErrors, () => Interlocked.Increment(ref roundOps)));
                 workers[4] = Task.Run(() => RunModemWorkerAsync(
@@ -434,6 +442,7 @@ namespace KioskHardware.Simulator.Simulation
                         ex,
                         kiosk,
                         wireTap,
+                        cashCodeLog,
                         hungList);
                     return true;
                 }
@@ -474,6 +483,7 @@ namespace KioskHardware.Simulator.Simulation
                             interEx,
                             kiosk,
                             wireTap,
+                            cashCodeLog,
                             hungWorkers: null);
                     }
 
@@ -493,6 +503,7 @@ namespace KioskHardware.Simulator.Simulation
                             workerEx,
                             kiosk,
                             wireTap,
+                            cashCodeLog,
                             hungWorkers: null);
                     }
                     else if (!roundFailed)
@@ -519,6 +530,7 @@ namespace KioskHardware.Simulator.Simulation
                         ex,
                         kiosk,
                         wireTap,
+                        cashCodeLog,
                         hungWorkers: "Drain/Recovery");
                 }
                 catch (OperationCanceledException ex) when (drainCts.IsCancellationRequested)
@@ -534,6 +546,7 @@ namespace KioskHardware.Simulator.Simulation
                         ex,
                         kiosk,
                         wireTap,
+                        cashCodeLog,
                         hungWorkers: "Drain/Recovery");
                 }
                 catch (KioskInvariantViolationException ex)
@@ -556,6 +569,7 @@ namespace KioskHardware.Simulator.Simulation
                         ex,
                         kiosk,
                         wireTap,
+                        cashCodeLog,
                         hungWorkers: null);
                 }
                 catch (Exception ex)
@@ -570,6 +584,7 @@ namespace KioskHardware.Simulator.Simulation
                         ex,
                         kiosk,
                         wireTap,
+                        cashCodeLog,
                         hungWorkers: null);
                 }
             }
@@ -591,6 +606,7 @@ namespace KioskHardware.Simulator.Simulation
                     ex,
                     kiosk,
                     wireTap,
+                    cashCodeLog,
                     hungWorkers: "Setup");
             }
             catch (Exception ex)
@@ -605,10 +621,12 @@ namespace KioskHardware.Simulator.Simulation
                     ex,
                     kiosk,
                     wireTap,
+                    cashCodeLog,
                     hungWorkers: null);
             }
             finally
             {
+                wireTap.OnFrame = null;
                 Interlocked.Add(ref _totalOps, Interlocked.Read(ref roundOps));
                 try
                 {
@@ -877,6 +895,7 @@ namespace KioskHardware.Simulator.Simulation
         private static async Task RunCashCodeChaosWorkerAsync(
             SimulatedKiosk kiosk,
             int wireDelayMs,
+            CashCodeWireLog cashCodeLog,
             Random rng,
             CancellationTokenSource workersCts,
             ConcurrentQueue<Exception> fatalErrors,
@@ -896,14 +915,17 @@ namespace KioskHardware.Simulator.Simulation
                         onOp();
                     }
 
-                    if (!kiosk.ValidatorDevice.EscrowNoteCode.HasValue && rng.Next(3) == 0)
+                    if (!kiosk.ValidatorDevice.HasPendingBillEvent && rng.Next(3) == 0)
                     {
-                        if (rng.Next(10) < 3)
+                        var returnBill = rng.Next(10) < 3;
+                        if (returnBill)
                         {
                             kiosk.ConfigureNextEscrowActionReturn();
                         }
 
-                        kiosk.ValidatorDevice.InsertBill((byte)rng.Next(0, 6));
+                        var billCode = (byte)rng.Next(0, 6);
+                        cashCodeLog.RecordMarker($"INSERT_BILL code=0x{billCode:X2} action={(returnBill ? "Return" : "Stack")}");
+                        kiosk.ValidatorDevice.InsertBill(billCode);
                         onOp();
                     }
 
@@ -1331,6 +1353,7 @@ namespace KioskHardware.Simulator.Simulation
             Exception ex,
             SimulatedKiosk kiosk,
             WireTap wireTap,
+            CashCodeWireLog cashCodeLog,
             string? hungWorkers)
         {
             Interlocked.Increment(ref _failedRounds);
@@ -1348,7 +1371,7 @@ namespace KioskHardware.Simulator.Simulation
             }
 
             var now = DateTimeOffset.UtcNow;
-            var dumpPath = WriteFailureDumpSafe(round, seed, failureType, invariantName, message, ex, kiosk, wireTap, hungWorkers, now);
+            var dumpPath = WriteFailureDumpSafe(round, seed, failureType, invariantName, message, ex, kiosk, wireTap, cashCodeLog, hungWorkers, now);
 
             var record = new ChaosFailureRecord(round, seed, failureType, invariantName, message, now, dumpPath);
             lock (_failuresSync)
@@ -1371,6 +1394,7 @@ namespace KioskHardware.Simulator.Simulation
             Exception ex,
             SimulatedKiosk kiosk,
             WireTap wireTap,
+            CashCodeWireLog cashCodeLog,
             string? hungWorkers,
             DateTimeOffset timestamp)
         {
@@ -1414,18 +1438,29 @@ namespace KioskHardware.Simulator.Simulation
                 }
 
                 sb.AppendLine();
-                sb.AppendLine("Wire Frames (last 200):");
+                sb.AppendLine("Wire Frames (last 200, idle polls collapsed):");
                 try
                 {
                     var frames = wireTap.GetRecent(WireTapCapacity);
-                    foreach (var f in frames)
-                    {
-                        sb.AppendLine($"#{f.Sequence} [{f.Timestamp:HH:mm:ss.fff}] [{f.Device}] [{f.Direction}] {f.HexBytes} | {f.Note}");
-                    }
+                    AppendCollapsedWireFrames(sb, frames);
                 }
                 catch (Exception wireEx)
                 {
                     sb.AppendLine($"Failed to read wire frames: {wireEx.Message}");
+                }
+
+                sb.AppendLine();
+                sb.AppendLine("CashCode Detailed History (un-evicted, last 200 non-idle events):");
+                try
+                {
+                    foreach (var line in cashCodeLog.SnapshotLines())
+                    {
+                        sb.AppendLine(line);
+                    }
+                }
+                catch (Exception ccEx)
+                {
+                    sb.AppendLine($"Failed to read CashCode history: {ccEx.Message}");
                 }
 
                 var logLine = $"{timestamp:O} | round={round} | seed={seed} | type={failureType} | invariant={invariantName} | {message}{Environment.NewLine}";
@@ -1502,6 +1537,180 @@ namespace KioskHardware.Simulator.Simulation
             {
                 // Disk errors must never crash the chaos runner.
             }
+        }
+
+        private static string? GetIdlePollStateLabel(WireFrame frame)
+        {
+            if (!string.Equals(frame.Device, "CashCode", StringComparison.Ordinal) ||
+                frame.Direction != WireDirection.Rx)
+            {
+                return null;
+            }
+
+            if (string.Equals(frame.Note, "STATE 0x14 (Idling)", StringComparison.Ordinal))
+                return "Idling";
+            if (string.Equals(frame.Note, "STATE 0x19 (UnitDisabled)", StringComparison.Ordinal))
+                return "UnitDisabled";
+
+            return null;
+        }
+
+        private static bool IsCashCodePollTx(WireFrame frame) =>
+            string.Equals(frame.Device, "CashCode", StringComparison.Ordinal) &&
+            frame.Direction == WireDirection.Tx &&
+            string.Equals(frame.Note, "CCNet Poll", StringComparison.Ordinal);
+
+        private static void AppendCollapsedWireFrames(StringBuilder sb, IReadOnlyList<WireFrame> frames)
+        {
+            string? pendingIdleLabel = null;
+            var pendingIdleCount = 0;
+
+            void FlushIdle()
+            {
+                if (pendingIdleCount > 0 && pendingIdleLabel != null)
+                {
+                    sb.AppendLine($"(collapsed {pendingIdleCount} x Poll->{pendingIdleLabel})");
+                    pendingIdleCount = 0;
+                    pendingIdleLabel = null;
+                }
+            }
+
+            for (var i = 0; i < frames.Count; i++)
+            {
+                var f = frames[i];
+                if (i + 1 < frames.Count && IsCashCodePollTx(f))
+                {
+                    var idleLabel = GetIdlePollStateLabel(frames[i + 1]);
+                    if (idleLabel != null)
+                    {
+                        if (pendingIdleLabel == idleLabel)
+                        {
+                            pendingIdleCount++;
+                        }
+                        else
+                        {
+                            FlushIdle();
+                            pendingIdleLabel = idleLabel;
+                            pendingIdleCount = 1;
+                        }
+
+                        i++;
+                        continue;
+                    }
+                }
+
+                FlushIdle();
+                sb.AppendLine($"#{f.Sequence} [{f.Timestamp:HH:mm:ss.fff}] [{f.Device}] [{f.Direction}] {f.HexBytes} | {f.Note}");
+            }
+
+            FlushIdle();
+        }
+
+        private sealed class CashCodeWireLog
+        {
+            private readonly object _sync = new object();
+            private readonly int _capacity;
+            private readonly Queue<string> _entries = new Queue<string>();
+            private WireFrame? _pendingPollTx;
+            private string? _collapsedIdleLabel;
+            private int _collapsedIdleCount;
+
+            public CashCodeWireLog(int capacity)
+            {
+                _capacity = Math.Max(16, capacity);
+            }
+
+            public void RecordMarker(string marker)
+            {
+                var line = $"[{DateTimeOffset.UtcNow:HH:mm:ss.fff}] [Marker] {marker}";
+                lock (_sync)
+                {
+                    FlushPendingPollLocked();
+                    FlushCollapsedIdleLocked();
+                    EnqueueLocked(line);
+                }
+            }
+
+            public void RecordFrame(WireFrame frame)
+            {
+                lock (_sync)
+                {
+                    if (_pendingPollTx != null)
+                    {
+                        var idleLabel = GetIdlePollStateLabel(frame);
+                        if (idleLabel != null)
+                        {
+                            _pendingPollTx = null;
+                            if (_collapsedIdleLabel == idleLabel)
+                            {
+                                _collapsedIdleCount++;
+                            }
+                            else
+                            {
+                                FlushCollapsedIdleLocked();
+                                _collapsedIdleLabel = idleLabel;
+                                _collapsedIdleCount = 1;
+                            }
+                            return;
+                        }
+
+                        FlushPendingPollLocked();
+                    }
+
+                    if (IsCashCodePollTx(frame))
+                    {
+                        _pendingPollTx = frame;
+                        return;
+                    }
+
+                    FlushCollapsedIdleLocked();
+                    EnqueueLocked(FormatFrame(frame));
+                }
+            }
+
+            public IReadOnlyList<string> SnapshotLines()
+            {
+                lock (_sync)
+                {
+                    FlushPendingPollLocked();
+                    FlushCollapsedIdleLocked();
+                    return _entries.ToArray();
+                }
+            }
+
+            private void FlushPendingPollLocked()
+            {
+                if (_pendingPollTx == null)
+                    return;
+
+                var poll = _pendingPollTx;
+                _pendingPollTx = null;
+                FlushCollapsedIdleLocked();
+                EnqueueLocked(FormatFrame(poll));
+            }
+
+            private void FlushCollapsedIdleLocked()
+            {
+                if (_collapsedIdleCount <= 0 || _collapsedIdleLabel == null)
+                    return;
+
+                EnqueueLocked($"(collapsed {_collapsedIdleCount} x Poll->{_collapsedIdleLabel})");
+                _collapsedIdleCount = 0;
+                _collapsedIdleLabel = null;
+            }
+
+            private void EnqueueLocked(string line)
+            {
+                if (_entries.Count >= _capacity)
+                {
+                    _entries.Dequeue();
+                }
+
+                _entries.Enqueue(line);
+            }
+
+            private static string FormatFrame(WireFrame f)
+                => $"#{f.Sequence} [{f.Timestamp:HH:mm:ss.fff}] [{f.Direction}] {f.HexBytes} | {f.Note}";
         }
     }
 }

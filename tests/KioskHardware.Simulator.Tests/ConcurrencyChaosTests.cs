@@ -404,5 +404,85 @@ namespace KioskHardware.Simulator.Tests
             Assert.Equal(2006, ex.Seed);
             Assert.Equal(1, ex.Step);
         }
+
+        [Fact]
+        public async Task CashCode_IdentifyAckAfterFailedBillStackedPoll_DoesNotLoseLatchedBill()
+        {
+            await using var kiosk = new SimulatedKiosk(
+                seed: 2023,
+                FaultProfile.Clean,
+                commandTimeout: TimeSpan.FromMilliseconds(250));
+            await kiosk.ConnectAllAsync();
+            await kiosk.Validator.EnableAllBillTypesAsync(withEscrow: true);
+
+            // Insert a 20-unit bill (code 0x03) and stack it so BillStacked is latched.
+            kiosk.ValidatorDevice.InsertBill(0x03);
+            await kiosk.Validator.PollOnceAndProcessAsync(); // Accepting
+            await kiosk.Validator.PollOnceAndProcessAsync(); // EscrowPosition -> Stack
+            Assert.Single(kiosk.ValidatorDevice.StackBoxNotes);
+            Assert.Equal(0, kiosk.AcceptedBillsCount);
+
+            // Force CorruptCrc on the Poll that emits BillStacked so the host does not credit or ACK it.
+            kiosk.Faults.SetFaultRate("cashcode", FaultKind.CorruptChecksum, 1.0);
+            await kiosk.Validator.PollOnceAndProcessAsync();
+            Assert.Equal(0, kiosk.AcceptedBillsCount);
+
+            // Clear faults and run IdentifyAsync (which sends ACK for Identification).
+            kiosk.Faults.ClearAllFaultRates();
+            var id = await kiosk.Validator.IdentifyAsync();
+            Assert.True(id.IsValid);
+
+            // Clean drain must still receive the latched BillStacked and credit it exactly once.
+            await kiosk.DrainValidatorEventsAsync();
+            kiosk.VerifyAllInvariants(2023, 1, requireExactBillDrain: true);
+            Assert.Equal(1, kiosk.AcceptedBillsCount);
+            Assert.Equal(20, kiosk.AcceptedBillsAmount);
+        }
+
+        [Fact]
+        public async Task CashCode_MultiplePendingStackedBills_FifoPreservesAllLatches()
+        {
+            await using var kiosk = new SimulatedKiosk(
+                seed: 2024,
+                FaultProfile.Clean,
+                commandTimeout: TimeSpan.FromMilliseconds(250));
+            await kiosk.ConnectAllAsync();
+            await kiosk.Validator.EnableAllBillTypesAsync(withEscrow: true);
+
+            // Stack two bills back-to-back before polling BillStacked.
+            kiosk.ValidatorDevice.InsertBill(0x03); // 20
+            await kiosk.Validator.PollOnceAndProcessAsync(); // Accepting
+            await kiosk.Validator.PollOnceAndProcessAsync(); // EscrowPosition -> Stack (queues 0x03)
+
+            kiosk.ValidatorDevice.InsertBill(0x01); // 5
+            await kiosk.Validator.PollOnceAndProcessAsync(); // BillStacked(0x03) -> credited & dequeued
+            Assert.Equal(1, kiosk.AcceptedBillsCount);
+            Assert.Equal(20, kiosk.AcceptedBillsAmount);
+
+            // Queue second bill directly via Stack without letting Poll clear the first if both stacked:
+            await kiosk.Validator.PollOnceAndProcessAsync(); // Accepting
+            await kiosk.Validator.PollOnceAndProcessAsync(); // EscrowPosition -> Stack (queues 0x01)
+            Assert.Equal(2, kiosk.ValidatorDevice.StackBoxNotes.Count);
+
+            await kiosk.DrainValidatorEventsAsync();
+            kiosk.VerifyAllInvariants(2024, 2, requireExactBillDrain: true);
+            Assert.Equal(2, kiosk.AcceptedBillsCount);
+            Assert.Equal(25, kiosk.AcceptedBillsAmount);
+
+            // Also verify direct FIFO when two bills are stacked before ANY BillStacked poll.
+            kiosk.ValidatorDevice.InsertBill(0x02); // 10
+            kiosk.ValidatorDevice.InsertBill(0x04); // 50 (overwrites EscrowNoteCode if not stacked)
+            // Stack 0x04 explicitly first, then insert + stack 0x00 (1) before draining.
+            await kiosk.Validator.StackAsync();
+            kiosk.ValidatorDevice.InsertBill(0x00); // 1
+            await kiosk.Validator.StackAsync();
+            Assert.Equal(4, kiosk.ValidatorDevice.StackBoxNotes.Count);
+            Assert.Equal(76, kiosk.ValidatorDevice.StackBoxTotalAmount);
+
+            await kiosk.DrainValidatorEventsAsync();
+            kiosk.VerifyAllInvariants(2024, 3, requireExactBillDrain: true);
+            Assert.Equal(4, kiosk.AcceptedBillsCount);
+            Assert.Equal(76, kiosk.AcceptedBillsAmount);
+        }
     }
 }
