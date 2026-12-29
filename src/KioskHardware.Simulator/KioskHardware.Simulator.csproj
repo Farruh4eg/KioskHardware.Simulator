@@ -7,7 +7,16 @@
     <ImplicitUsings>disable</ImplicitUsings>
   </PropertyGroup>
 
-  <ItemGroup>
+  <ItemGroup Condition="'$(UseLocalHardware)' != 'true'">
+    <PackageReference Include="KioskHardware.Abstractions" Version="0.1.0" />
+    <PackageReference Include="KioskHardware.Puloon" Version="0.1.0" />
+    <PackageReference Include="KioskHardware.CashCode" Version="0.1.0" />
+    <PackageReference Include="KioskHardware.CcTalk" Version="0.1.0" />
+    <PackageReference Include="KioskHardware.Modem" Version="0.1.0" />
+    <PackageReference Include="KioskHardware.EscPos" Version="0.1.0" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(UseLocalHardware)' == 'true'">
     <ProjectReference Include="..\..\..\KioskHardware\src\KioskHardware.Abstractions\KioskHardware.Abstractions.csproj" />
     <ProjectReference Include="..\..\..\KioskHardware\src\KioskHardware.Puloon\KioskHardware.Puloon.csproj" />
     <ProjectReference Include="..\..\..\KioskHardware\src\KioskHardware.CashCode\KioskHardware.CashCode.csproj" />
